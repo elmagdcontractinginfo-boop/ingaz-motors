@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>أدوات إنجاز موتورز</title>
+<link rel="icon" type="image/png" href="../favicon.png">
+<style>
+[hidden]{display:none!important}
+body{margin:0;font:15px system-ui,Tahoma,sans-serif;background:#f5f7f6;color:#14231c}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:20px;color:#1E4D3A}h2{font-size:17px;margin:0 0 8px}
+.card{background:#fff;border-radius:14px;padding:16px;margin:12px 0;box-shadow:0 1px 3px #0001}
+button{padding:11px 18px;border-radius:10px;border:0;background:#1E4D3A;color:#fff;font:700 15px inherit;font-family:inherit;cursor:pointer}
+button:disabled{opacity:.5}
+input[type=email]{width:100%;box-sizing:border-box;padding:9px;border:1px solid #c9d3ce;border-radius:8px;font:inherit;direction:ltr}
+label{display:block;margin:8px 0 4px;font-weight:600}
+.log{white-space:pre-wrap;background:#f0f3f1;border-radius:8px;padding:10px;font-size:13px;max-height:320px;overflow:auto;margin-top:10px}
+.ok{color:#1E6B3A}.bad{color:#b3261e}.muted{color:#5b6a63;font-size:13px}
+#fb-gate{position:fixed;inset:0;z-index:9999;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;gap:6px}
+#fb-gate button{margin:6px}#fb-gate button.sec{background:#e6ece9;color:#1E4D3A}#fb-gate .fb-err{color:#b3261e}
+#fb-out-btn{position:fixed;left:8px;bottom:8px;border:0;border-radius:10px;padding:6px 10px;background:#e6ece9;color:#1E4D3A;font-size:12px}
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="fb-shim.js"></script>
+</head><body><main>
+<h1>أدوات المالك</h1>
+<p class="muted"><a href="./">← رجوع للبرنامج</a></p>
+<div id="noperm" class="card bad" hidden>الصفحة دي للمالك (مدير الحسابات) بس.</div>
+
+<section id="tools" hidden>
+  <div class="card">
+    <h2>👥 المديرين</h2>
+    <p class="muted">المديرين بيشوفوا كل حاجة: الدفاتر وشجرة الحسابات وأسعار الشراء والشراكة، وبيراجعوا ويعتمدوا. اكتب إيميل Google بتاع كل واحد، واحد في كل سطر.</p>
+    <textarea id="admins" rows="4" style="width:100%;box-sizing:border-box;direction:ltr;font:inherit;padding:8px;border:1px solid #c9d3ce;border-radius:8px"></textarea>
+    <p><button id="saveAdmins">حفظ المديرين</button> <span id="adminsMsg"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>📥 نقل البيانات من البرنامج القديم</h2>
+    <p class="muted">اختار ملف <b>ingaz-data-export.json</b>، واكتب إيميل كل شخص علشان حساباته وعهده تتنقل على إيميله.</p>
+    <input type="file" id="file" accept=".json,application/json">
+    <div id="map"></div>
+    <p><button id="doImport" disabled>ابدأ النقل</button></p>
+    <div id="importLog" class="log" hidden></div>
+  </div>
+
+  <div class="card" id="backup">
+    <h2>☁️ نسخة احتياطية على Google Drive</h2>
+    <p class="muted">بتحفظ كل البيانات في فولدر <b>إنجاز موتورز - نسخ احتياطية</b> على الـ Drive بتاعك: ملف كامل (JSON) وملف Excel لكل الدفاتر. لما تفتح البرنامج، بيعمل نسخة لوحده مرة كل يوم.</p>
+    <p><button id="doBackup">اعمل نسخة دلوقتي</button></p>
+    <p class="muted" id="lastBackup"></p>
+    <div id="backupLog" class="log" hidden></div>
+  </div>
+</section>
+</main>
+<script src="backup.js"></script>
+<script>
+(async function () {
+  var db = await claude.use("db"), user = await claude.use("user");
+  var me = await user.id();
+  if (!(await user.isOwner())) { document.getElementById("noperm").hidden = false; return; }
+  document.getElementById("tools").hidden = false;
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ----- admins ----- */
+  var acc = (await db.doc("config/access").get()).data();
+  $("admins").value = (acc.admins || []).join("\n");
+  $("saveAdmins").onclick = async function () {
+    var list = $("admins").value.split(/[\s,]+/).map(function (s) { return s.trim().toLowerCase(); }).filter(function (s) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s); });
+    if (list.indexOf(me) < 0) list.unshift(me);
+    await db.doc("config/access").set({ owner: me, admins: list });
+    $("admins").value = list.join("\n"); $("adminsMsg").textContent = "✔ اتحفظ";
+  };
+
+  /* ----- backup ----- */
+  var lb = (await db.doc("config/backup").get().catch(function () { return null; }));
+  if (lb && lb.exists) $("lastBackup").textContent = "آخر نسخة: " + new Date(lb.data().at).toLocaleString("ar-EG");
+  $("doBackup").onclick = async function () {
+    var log = $("backupLog"); log.hidden = false; log.textContent = "";
+    $("doBackup").disabled = true;
+    try { await IngazBackup.run(db, function (m) { log.textContent += m + "\n"; }); $("lastBackup").textContent = "آخر نسخة: دلوقتي"; }
+    catch (e) { log.textContent += "❌ " + (e.message || e) + "\n"; }
+    $("doBackup").disabled = false;
+  };
+
+  /* ----- import ----- */
+  var bundle = null, ids = [];
+  $("file").onchange = async function () {
+    var f = this.files[0]; if (!f) return;
+    try { bundle = JSON.parse(await f.text()); } catch (e) { alert("الملف ده مش ملف نقل بيانات"); return; }
+    if (!bundle || bundle.format !== "ingaz-export-1") { alert("الملف ده مش ملف نقل بيانات إنجاز موتورز"); bundle = null; return; }
+    var txt = JSON.stringify(bundle.docs), seen = {};
+    (txt.match(/u_[A-Za-z0-9_-]{22}/g) || []).forEach(function (u) { seen[u] = 1; });
+    ids = Object.keys(seen);
+    var roles = (bundle.docs["config/roles"] || {}).users || {};
+    var box = $("map"); box.innerHTML = "";
+    ids.forEach(function (u) {
+      var r = roles[u] || {}, l = document.createElement("label");
+      l.textContent = (r.label || "مستخدم") + " — " + (r.role || "");
+      var i = document.createElement("input"); i.type = "email"; i.dataset.u = u; i.placeholder = "name@gmail.com";
+      if ((r.perms || []).indexOf("admin") >= 0) i.value = me;
+      box.appendChild(l); box.appendChild(i);
+    });
+    $("doImport").disabled = false;
+  };
+
+  function remap(v, m) {
+    if (typeof v === "string") return v.replace(/u_[A-Za-z0-9_-]{22}/g, function (u) { return m[u] || u; });
+    if (Array.isArray(v)) return v.map(function (x) { return remap(x, m); });
+    if (v && typeof v === "object") { var o = {}; for (var k in v) o[remap(k, m)] = remap(v[k], m); return o; }
+    return v;
+  }
+  function sums(docs) {
+    var d = 0, c = 0, n = 0;
+    for (var p in docs) {
+      if (p.indexOf("lrows/") === 0) { d += +docs[p].debit || 0; c += +docs[p].credit || 0; n++; }
+      if (p.indexOf("lchunks/") === 0) (docs[p].rows || []).forEach(function (r) { var o = Array.isArray(r) ? null : r; if (o) { d += +o.debit || 0; c += +o.credit || 0; n++; } });
+    }
+    return { debit: Math.round(d * 100) / 100, credit: Math.round(c * 100) / 100, rows: n };
+  }
+
+  $("doImport").onclick = async function () {
+    var m = {}, missing = [];
+    document.querySelectorAll("#map input").forEach(function (i) {
+      var e = i.value.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) missing.push(i.previousSibling.textContent); else m[i.dataset.u] = e;
+    });
+    if (missing.length) { alert("اكتب إيميل صحيح لـ: " + missing.join("، ")); return; }
+    if (!confirm("هيتم نقل " + Object.keys(bundle.docs).length + " مستند. البيانات اللي ليها نفس الاسم هتتكتب فوقها. نكمل؟")) return;
+    var log = $("importLog"); log.hidden = false; log.textContent = "";
+    var say = function (t) { log.textContent += t + "\n"; log.scrollTop = 1e9; };
+    $("doImport").disabled = true;
+    var docs = {};
+    for (var p in bundle.docs) docs[remap(p, m)] = remap(bundle.docs[p], m);
+    // the owner keeps the admin role from config/access; never overwrite it from the old data
+    delete docs["config/access"];
+    var paths = Object.keys(docs), done = 0;
+    try {
+      for (var i = 0; i < paths.length; i += 400) {
+        var b = db.batch();
+        paths.slice(i, i + 400).forEach(function (p) { b.set(db.doc(p), docs[p]); });
+        await b.commit(); done = Math.min(i + 400, paths.length);
+        say("اتنقل " + done + " من " + paths.length);
+      }
+      say("✔ خلص النقل. بنراجع البيانات…");
+      var bad = 0;
+      for (var j = 0; j < paths.length; j++) {
+        var s = await db.doc(paths[j]).get();
+        if (!s.exists || JSON.stringify(s.data()) .length !== JSON.stringify(docs[paths[j]]).length) { bad++; say("⚠️ مختلف: " + paths[j]); }
+      }
+      // make sure every person has a member record so they show up for permissions
+      for (var u in m) await db.doc("members/" + m[u]).set({ uid: m[u] }, { merge: true });
+      var a = sums(docs);
+      say(bad ? ("❌ فيه " + bad + " مستند مش مطابق") : ("✔ كل المستندات مطابقة (" + paths.length + ")"));
+      say("إجمالي المدين في الدفاتر: " + a.debit.toLocaleString("en") + " — الدائن: " + a.credit.toLocaleString("en") + " (" + a.rows + " سطر)");
+    } catch (e) { say("❌ وقف عند " + done + ": " + (e.code || e.message)); }
+    $("doImport").disabled = false;
+  };
+})();
+</script>
+</body></html>

@@ -64,6 +64,7 @@
       ACCESS = (a && a.exists && a.data()) || { owner: "", admins: [] };
       hideGate();
       addSignOut(id);
+      if (id === ACCESS.owner) ownerExtras();
       resolve();
     });
   });
@@ -73,6 +74,25 @@
     var b = document.createElement("button"); b.id = "fb-out-btn"; b.textContent = "خروج"; b.title = id;
     b.onclick = function () { if (confirm("تسجيل خروج من " + id + "؟")) auth.signOut().then(function () { location.reload(); }); };
     document.body.appendChild(b);
+  }
+
+  // owner: a tools button, and a daily reminder to back up to Google Drive
+  async function ownerExtras() {
+    if (/tools\.html/.test(location.pathname)) return;
+    var t = document.createElement("a"); t.id = "fb-tools-btn"; t.href = "tools.html"; t.textContent = "⚙️ أدوات";
+    t.style.cssText = "position:fixed;left:70px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:50;border-radius:10px;padding:6px 10px;background:#e6ece9;color:#1E4D3A;font:12px system-ui,Tahoma,sans-serif;text-decoration:none;opacity:.85";
+    document.body.appendChild(t);
+    try {
+      var b = await fs.doc("config/backup").get();
+      var last = b.exists ? Date.parse(b.data().at) : 0;
+      if (Date.now() - last > 24 * 3600e3) {
+        var n = document.createElement("a"); n.href = "tools.html#backup";
+        n.textContent = "☁️ ما اتعملتش نسخة احتياطية النهارده على Google Drive — دوس هنا";
+        n.style.cssText = "position:fixed;right:8px;left:8px;top:calc(8px + env(safe-area-inset-top,0px));z-index:60;background:#B8893A;color:#fff;padding:10px;border-radius:10px;text-align:center;font:700 13px system-ui,Tahoma,sans-serif;text-decoration:none";
+        document.body.appendChild(n);
+        setTimeout(function () { n.remove(); }, 15000);
+      }
+    } catch (e) {}
   }
 
   var isAdmin = function () { var id = emailId(ME); return id === ACCESS.owner || (ACCESS.admins || []).indexOf(id) >= 0; };
