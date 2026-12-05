@@ -39,6 +39,7 @@
 <body>
   <img src="icon-512.png" alt="إنجاز موتورز">
   <h1>إنجاز موتورز</h1>
+  <div class="small">لو الصفحة دي ظاهرة يبقى إنت على الرابط الصح ✔</div>
 
   <div class="steps" id="ios" hidden>
     <div>لتثبيت البرنامج على الشاشة الرئيسية بشعار إنجاز موتورز:</div>
@@ -62,6 +63,7 @@
     try { localStorage.setItem("ingaz-installed", "1"); } catch (e) {}
     location.href = APP;
   };
+  if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js").catch(function () {}); }
   var deferred = null, ib = document.getElementById("install");
   window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferred = e; ib.style.display = "inline-block"; });
   ib.onclick = function () { if (deferred) { deferred.prompt(); deferred = null; ib.style.display = "none"; } };
