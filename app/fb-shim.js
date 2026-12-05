@@ -49,6 +49,14 @@
       var id = emailId(u);
       try { await fs.doc("profiles/" + id).set({ name: u.displayName || id, email: id, photo: u.photoURL || "", seenAt: new Date().toISOString() }, { merge: true }); } catch (e) {}
       var a = await fs.doc("config/access").get().catch(function () { return null; });
+      // only the company account may become the owner (checked by a hash so the address is not published here)
+      var OWNER_HASH = "a4ea62297fe6e8a1d7b7cd28134d21c94164b6625dedb1d7ebfb6db7ca7a8f7c";
+      var idHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id))), function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+      if (a && !a.exists && idHash !== OWNER_HASH) {
+        var o2 = overlay(LOGO + "<h2>البرنامج لسه ما اتفعّلش</h2><p>لازم حساب Google بتاع شركة إنجاز يدخل الأول ويفعّل البرنامج.</p><button id='fb-out' class='sec'>دخول بحساب تاني</button>");
+        o2.querySelector("#fb-out").onclick = function () { auth.signOut(); };
+        return;
+      }
       if (a && !a.exists) {
         // first ever sign-in: the accounts manager claims ownership
         var o = overlay(LOGO + "<h2>تفعيل البرنامج</h2><p>ده أول دخول على البرنامج. الحساب <b>" + id +
