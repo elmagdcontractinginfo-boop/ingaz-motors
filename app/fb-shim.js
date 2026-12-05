@@ -1,0 +1,142 @@
+/* Firebase bridge: gives the app the same claude.use("db"/"user"/"assets"/"downloads") API it had on claude.ai,
+   backed by Firestore, Firebase Auth (Google sign-in) and Firebase Storage. */
+(function () {
+  var cfg = window.FIREBASE_CONFIG || {};
+  var notConfigured = !cfg.projectId;
+  var app, fs, auth, st;
+  if (!notConfigured) {
+    app = firebase.initializeApp(cfg);
+    fs = firebase.firestore();
+    try { fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}); } catch (e) {}
+    auth = firebase.auth();
+    st = true;
+  }
+  var ME = null, ACCESS = null;
+  var emailId = function (u) { return String(u.email || "").toLowerCase(); };
+
+  function overlay(html) {
+    var o = document.getElementById("fb-gate");
+    if (!o) { o = document.createElement("div"); o.id = "fb-gate"; document.body.appendChild(o); }
+    o.innerHTML = html; o.hidden = false; return o;
+  }
+  function hideGate() { var o = document.getElementById("fb-gate"); if (o) o.hidden = true; }
+  var LOGO = '<img src="../icon-512.png" alt="" style="width:150px">';
+
+  function showLogin(msg) {
+    var o = overlay(LOGO + '<h2>إنجاز موتورز</h2><p>سجّل دخول بحساب Google بتاعك</p>' +
+      '<button id="fb-login">الدخول بحساب Google</button><p class="fb-err">' + (msg || "") + '</p>');
+    o.querySelector("#fb-login").onclick = function () {
+      var p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
+      auth.signInWithPopup(p).catch(function (e) {
+        if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) return auth.signInWithRedirect(p);
+        showLogin("ما قدرناش نسجّل الدخول: " + ((e && e.code) || "خطأ"));
+      });
+    };
+  }
+
+  var ready = new Promise(function (resolve) {
+    if (notConfigured) {
+      document.addEventListener("DOMContentLoaded", function () {
+        overlay(LOGO + "<h2>إنجاز موتورز</h2><p>البرنامج لسه ما اتربطش بقاعدة البيانات (Firebase).</p>");
+      });
+      return;
+    }
+    auth.getRedirectResult().catch(function () {});
+    auth.onAuthStateChanged(async function (u) {
+      if (!u) { ME = null; showLogin(); return; }
+      if (ME && ME.uid === u.uid) return;
+      ME = u;
+      var id = emailId(u);
+      try { await fs.doc("profiles/" + id).set({ name: u.displayName || id, email: id, photo: u.photoURL || "", seenAt: new Date().toISOString() }, { merge: true }); } catch (e) {}
+      var a = await fs.doc("config/access").get().catch(function () { return null; });
+      if (a && !a.exists) {
+        // first ever sign-in: the accounts manager claims ownership
+        var o = overlay(LOGO + "<h2>تفعيل البرنامج</h2><p>ده أول دخول على البرنامج. الحساب <b>" + id +
+          "</b> هيبقى المالك (مدير الحسابات) وله كل الصلاحيات.</p><button id='fb-claim'>تفعيل كمالك</button> <button id='fb-out' class='sec'>خروج</button>");
+        o.querySelector("#fb-out").onclick = function () { auth.signOut(); };
+        await new Promise(function (r) {
+          o.querySelector("#fb-claim").onclick = function () {
+            fs.doc("config/access").set({ owner: id, admins: [id] }).then(r, function (e) { alert("فشل التفعيل: " + e.code); });
+          };
+        });
+        a = await fs.doc("config/access").get();
+      }
+      ACCESS = (a && a.exists && a.data()) || { owner: "", admins: [] };
+      hideGate();
+      addSignOut(id);
+      resolve();
+    });
+  });
+
+  function addSignOut(id) {
+    if (document.getElementById("fb-out-btn")) return;
+    var b = document.createElement("button"); b.id = "fb-out-btn"; b.textContent = "خروج"; b.title = id;
+    b.onclick = function () { if (confirm("تسجيل خروج من " + id + "؟")) auth.signOut().then(function () { location.reload(); }); };
+    document.body.appendChild(b);
+  }
+
+  var isAdmin = function () { var id = emailId(ME); return id === ACCESS.owner || (ACCESS.admins || []).indexOf(id) >= 0; };
+
+  var userApi = {
+    id: async function () { return emailId(ME); },
+    isOwner: async function () { return emailId(ME) === ACCESS.owner; },
+    canEdit: async function () { return isAdmin(); },
+    can: async function () { return true; },
+    me: async function () { return { name: ME.displayName || emailId(ME), email: emailId(ME) }; },
+    profiles: async function (ids) {
+      var out = {};
+      await Promise.all(ids.map(function (i) {
+        return fs.doc("profiles/" + i).get().then(function (s) { if (s.exists) out[i] = s.data(); }, function () {});
+      }));
+      return out;
+    }
+  };
+
+  function rid() { var a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, function (x) { return x.toString(16).padStart(2, "0"); }).join(""); }
+  var assetsApi = {
+    upload: async function (blob) {
+      var id = rid();
+      if (blob.size > 4 * 1024 * 1024) throw new Error("الملف أكبر من 4 ميجا");
+      var b64 = await new Promise(function (r, j) { var f = new FileReader(); f.onload = function () { r(String(f.result).split(",")[1]); }; f.onerror = j; f.readAsDataURL(blob); });
+      var CH = 900000, n = Math.ceil(b64.length / CH);
+      for (var i = 0; i < n; i++) await fs.doc("blobs/" + id + "_" + i).set({ d: b64.slice(i * CH, (i + 1) * CH) });
+      await fs.doc("blobs/" + id).set({ type: blob.type || "application/octet-stream", parts: n, size: blob.size, by: emailId(ME), at: new Date().toISOString() });
+      return { id: id, url: "/_blob/" + id, sizeBytes: blob.size, contentType: blob.type };
+    }
+  };
+  // documents saved as "/_blob/<id>" open from Firebase Storage
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="/_blob/"]'); if (!a || !st) return;
+    e.preventDefault();
+    var id = a.getAttribute("href").slice(7).replace(/[^A-Za-z0-9]/g, "");
+    var w = window.open("", "_blank");
+    (async function () {
+      var m = await fs.doc("blobs/" + id).get();
+      if (!m.exists) throw 0;
+      var parts = await Promise.all(Array.from({ length: m.data().parts }, function (_, i) { return fs.doc("blobs/" + id + "_" + i).get(); }));
+      var bin = atob(parts.map(function (p) { return p.data().d; }).join("")), arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      var u = URL.createObjectURL(new Blob([arr], { type: m.data().type }));
+      if (w) w.location = u; else location.href = u;
+    })().catch(function () { if (w) w.close(); alert("المستند ده مش موجود (ممكن يكون لسه ما اتنقلش)."); });
+  }, true);
+
+  var downloadsApi = {
+    save: async function (o) {
+      var u = URL.createObjectURL(o.data), a = document.createElement("a");
+      a.href = u; a.download = o.filename || "file"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
+    }
+  };
+
+  window.claude = {
+    use: async function (name) {
+      await ready;
+      if (name === "db") return fs;
+      if (name === "user") return userApi;
+      if (name === "assets") return assetsApi;
+      if (name === "downloads") return downloadsApi;
+      return null;
+    }
+  };
+})();

@@ -1,0 +1,57 @@
+rules_version = '2';
+// قواعد حماية بيانات إنجاز موتورز — نفس صلاحيات النسخة القديمة
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function me() { return request.auth.token.email.lower(); }
+    function accessPath() { return /databases/$(database)/documents/config/access; }
+    function access() { return get(accessPath()).data; }
+    function isOwner() { return signedIn() && exists(accessPath()) && me() == access().owner; }
+    function isAdmin() { return isOwner() || (signedIn() && exists(accessPath()) && me() in access().admins); }
+    function isMember() {
+      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/config/roles)
+        && me() in get(/databases/$(database)/documents/config/roles).data.users);
+    }
+
+    // first sign-in claims ownership; afterwards only the owner changes who is an admin
+    match /config/access {
+      allow read: if signedIn();
+      allow create: if signedIn() && !exists(accessPath()) && request.resource.data.owner == me();
+      allow update, delete: if isOwner();
+    }
+    match /config/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin() && doc != "access";
+    }
+    match /profiles/{id} {
+      allow read: if signedIn();
+      allow write: if signedIn() && id == me();
+    }
+    match /members/{id} {
+      allow read, write: if isAdmin() || (signedIn() && id == me());
+    }
+    match /entries/{uid} {
+      allow read, write: if isAdmin() || (signedIn() && uid == me());
+      match /items/{item} {
+        allow read, write: if isAdmin() || (signedIn() && uid == me());
+      }
+    }
+    match /approvals/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+    match /cars/{id} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+    match /blobs/{id} {
+      allow read: if isMember();
+      allow create: if isMember();
+      allow update, delete: if isAdmin();
+    }
+    // accounts, ledgers, purchase prices, partnership: managers only
+    match /{coll}/{id} {
+      allow read, write: if isAdmin() && coll in ["carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa"];
+    }
+  }
+}
