@@ -10,30 +10,61 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="favicon.png">
 <script>
-  // iPhone: no manifest, so the home-screen icon opens in Safari where the claude.ai login lives.
+  var APP = "https://claude.ai/artifact/Jef5QTQr1nx41wrXWGSp34";
+  var isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  var launched = /[?&]launch=1/.test(location.search);
+  var installed = false;
+  try { installed = localStorage.getItem("ingaz-installed") === "1"; } catch (e) {}
+  // Opened from the home-screen icon: go straight to the app.
+  if ((standalone || launched || installed) && !/[?&]install/.test(location.search)) { location.replace(APP); }
   // Android / computer: the manifest makes it an installable app with the Ingaz icon.
-  if (!/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+  if (!isIOS) {
     var m = document.createElement("link"); m.rel = "manifest"; m.href = "manifest.webmanifest"; document.head.appendChild(m);
   }
 </script>
 <style>
-  :root { --green: #1E4D3A; --gold: #B8893A; }
+  :root { --green: #1E4D3A; }
   body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
          background: #fff; color: #14231c; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; text-align: center; padding: 16px; box-sizing: border-box; }
-  img { width: 220px; max-width: 70vw; height: auto; }
-  a.btn { display: inline-block; margin-top: 22px; padding: 14px 28px; border-radius: 12px; background: var(--green); color: #fff; text-decoration: none; font-weight: 700; font-size: 17px; }
-  p { color: #55635c; margin-top: 14px; font-size: 14px; }
+  img { width: 200px; max-width: 60vw; height: auto; }
+  h1 { font-size: 22px; margin: 12px 0 4px; }
+  .steps { max-width: 380px; text-align: right; background: #f3f7f5; border-radius: 14px; padding: 14px 18px; margin-top: 16px; line-height: 1.9; font-size: 16px; }
+  .steps b { color: var(--green); }
+  button, a.btn { display: inline-block; margin-top: 18px; padding: 14px 26px; border-radius: 12px; border: 0; background: var(--green); color: #fff; text-decoration: none; font-weight: 700; font-size: 17px; font-family: inherit; cursor: pointer; }
+  #install { display: none; }
+  .small { color: #55635c; font-size: 13px; margin-top: 12px; }
 </style>
 </head>
 <body>
   <img src="icon-512.png" alt="إنجاز موتورز">
-  <a class="btn" id="go" href="https://claude.ai/artifact/Jef5QTQr1nx41wrXWGSp34">افتح إنجاز موتورز</a>
-  <p id="msg">جاري الفتح…</p>
+  <h1>إنجاز موتورز</h1>
+
+  <div class="steps" id="ios" hidden>
+    <div>لتثبيت البرنامج على الشاشة الرئيسية بشعار إنجاز موتورز:</div>
+    <div>١. دوس زرار <b>المشاركة ⬆️</b> تحت في Safari</div>
+    <div>٢. اختار <b>إضافة إلى الشاشة الرئيسية</b></div>
+    <div>٣. دوس <b>إضافة</b></div>
+  </div>
+
+  <div class="steps" id="android" hidden>
+    <div>لتثبيت البرنامج على الشاشة الرئيسية بشعار إنجاز موتورز:</div>
+    <div>دوس الزرار اللي تحت، أو من قايمة Chrome <b>⋮</b> اختار <b>تثبيت التطبيق</b> أو <b>إضافة إلى الشاشة الرئيسية</b></div>
+  </div>
+
+  <button id="install">📲 تثبيت إنجاز موتورز</button>
+  <button id="open">افتح البرنامج</button>
+  <div class="small">بعد التثبيت، افتح البرنامج من أيقونة إنجاز موتورز على الشاشة.</div>
+
 <script>
-  var url = document.getElementById("go").href;
-  // open the app right away; the button stays as a fallback if the phone blocks the jump
-  setTimeout(function () { location.replace(url); }, 300);
-  setTimeout(function () { document.getElementById("msg").textContent = "لو ما فتحش لوحده، دوس على الزرار."; }, 2500);
+  document.getElementById(isIOS ? "ios" : "android").hidden = false;
+  document.getElementById("open").onclick = function () {
+    try { localStorage.setItem("ingaz-installed", "1"); } catch (e) {}
+    location.href = APP;
+  };
+  var deferred = null, ib = document.getElementById("install");
+  window.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); deferred = e; ib.style.display = "inline-block"; });
+  ib.onclick = function () { if (deferred) { deferred.prompt(); deferred = null; ib.style.display = "none"; } };
 </script>
 </body>
 </html>
