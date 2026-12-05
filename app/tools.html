@@ -112,6 +112,16 @@ label{display:block;margin:8px 0 4px;font-weight:600}
     if (v && typeof v === "object") { var o = {}; for (var k in v) o[remap(k, m)] = remap(v[k], m); return o; }
     return v;
   }
+  // Firestore can't store a list directly inside a list (e.g. coa rows): store the inner list as {"0":…,"1":…}, which the app still reads as r[0], r[1]…
+  function fsSafe(v, inList) {
+    if (Array.isArray(v)) {
+      var a = v.map(function (x) { return fsSafe(x, true); });
+      if (!inList) return a;
+      var o = {}; a.forEach(function (x, i) { o[i] = x; }); return o;
+    }
+    if (v && typeof v === "object") { var r = {}; for (var k in v) if (v[k] !== undefined) r[k] = fsSafe(v[k], false); return r; }
+    return v;
+  }
   function sums(docs) {
     var d = 0, c = 0, n = 0;
     for (var p in docs) {
@@ -133,15 +143,23 @@ label{display:block;margin:8px 0 4px;font-weight:600}
     var say = function (t) { log.textContent += t + "\n"; log.scrollTop = 1e9; };
     $("doImport").disabled = true;
     var docs = {};
-    for (var p in bundle.docs) docs[remap(p, m)] = remap(bundle.docs[p], m);
+    for (var p in bundle.docs) docs[remap(p, m)] = fsSafe(remap(bundle.docs[p], m), false);
     // the owner keeps the admin role from config/access; never overwrite it from the old data
     delete docs["config/access"];
     var paths = Object.keys(docs), done = 0;
     try {
-      for (var i = 0; i < paths.length; i += 400) {
-        var b = db.batch();
-        paths.slice(i, i + 400).forEach(function (p) { b.set(db.doc(p), docs[p]); });
-        await b.commit(); done = Math.min(i + 400, paths.length);
+      // batches of at most 400 docs and ~4 MB (Firestore refuses a request over 10 MB)
+      var i = 0, cur = "";
+      while (i < paths.length) {
+        var b = db.batch(), n = 0, bytes = 0;
+        while (i < paths.length && n < 400) {
+          var sz = JSON.stringify(docs[paths[i]]).length;
+          if (n > 0 && bytes + sz > 4e6) break;
+          cur = paths[i];
+          if (sz > 1000000) throw { message: "المستند " + cur + " أكبر من 1 ميجا" };
+          b.set(db.doc(cur), docs[cur]); bytes += sz; n++; i++;
+        }
+        await b.commit(); done = i;
         say("اتنقل " + done + " من " + paths.length);
       }
       say("✔ خلص النقل. بنراجع البيانات…");
@@ -155,7 +173,7 @@ label{display:block;margin:8px 0 4px;font-weight:600}
       var a = sums(docs);
       say(bad ? ("❌ فيه " + bad + " مستند مش مطابق") : ("✔ كل المستندات مطابقة (" + paths.length + ")"));
       say("إجمالي المدين في الدفاتر: " + a.debit.toLocaleString("en") + " — الدائن: " + a.credit.toLocaleString("en") + " (" + a.rows + " سطر)");
-    } catch (e) { say("❌ وقف عند " + done + ": " + (e.code || e.message)); }
+    } catch (e) { say("❌ وقف عند " + done + (cur ? " (" + cur + ")" : "") + ": " + (e.code || "") + " " + (e.message || e)); }
     $("doImport").disabled = false;
   };
 })();
