@@ -294,7 +294,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   }
   watchEntries(S.uid);
   window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(v&&v!==S.view){S.view=v;render()}});
-  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa"].includes(v)) S.view=v;
+  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw"].includes(v)) S.view=v;
   render();
 })();
 function err(e){ if(e&&e.code==="revoked"){renderNoDb("تم إيقاف وصولك للتطبيق.");return;} console.warn(e); }
@@ -362,6 +362,7 @@ function render(){
   else if(v==="stmt") main.append(...viewStmt().filter(Boolean));
   else if(v==="jv") main.append(...viewJv().filter(Boolean));
   else if(v==="coa") main.append(...viewCoa().filter(Boolean));
+  else if(v==="draw") main.append(...viewDraw().filter(Boolean));
   else if(v==="reports"&&can("reports")) main.append(...viewReports().filter(Boolean));
   else if(v==="admin"&&can("admin")) main.append(...viewAdmin().filter(Boolean));
   else main.append(...viewHome().filter(Boolean));
@@ -989,13 +990,14 @@ function stmtSummary(){
 }
 // bank statements (193xxx) and car rental (362400) stay off the home page; they are still under «الكشوفات»
 const HOME_HIDE=new Set(["362400"]);
-const onHome=L=>{const c=String(L.code||"");return !c.startsWith("193")&&!HOME_HIDE.has(c)&&!/بنك|البنك/.test(L.name||"");};
+const onHome=L=>{const c=String(L.code||"");return !(L.plan&&L.plan.kind==="draw")&&!c.startsWith("193")&&!HOME_HIDE.has(c)&&!/بنك|البنك/.test(L.name||"");};
 function dashStatements(){
   const m=stmtSummary();
   const tile=(k,title,big,bigL,lines,c)=>h("button",{class:"stile",style:"--c:"+c,onclick:()=>{S.stmt=k;go("stmt")}},
     h("div",{class:"st-t"},title),h("div",{class:"st-b"},nf(big)),h("div",{class:"st-l"},bigL),
     h("div",{class:"st-m"},lines.filter(Boolean).map(x=>h("span",{},x))),h("div",{class:"st-go"},"افتح الكشف ←"));
   return h("div",{class:"card"},h("h3",{},"الوضع المالي — كشوفات الحساب 🔒"),
+    h("button",{class:"btn gold",style:"width:100%;margin-bottom:10px",onclick:()=>go("draw")},"المسحوبات والاستثمارات ←"),
     jvCan()?h("div",{style:"display:flex;gap:8px;margin-bottom:10px"},h("button",{class:"btn gold",onclick:()=>go("jv")},"+ تسجيل قيد"),h("button",{class:"btn ghost",onclick:()=>go("jv")},"دفتر القيود ("+jvEntries().length+")"),h("button",{class:"btn ghost",onclick:()=>go("coa")},"شجرة الحسابات ("+S.coa.size+")")):null,
     h("div",{class:"stiles"},
       tile("avail","العربيات المعروضة",m.avVal,"قيمة المعروض بسعر البيع (ج.م)",[m.av.length+" عربية/صنف",m.avBuy?"تكلفة شرائها: "+nf(m.avBuy):null],"var(--green-2)"),
@@ -1007,11 +1009,57 @@ function viewStmt(){
   if(!carPriv()) return [h("p",{class:"empty"},"الكشوفات دي للإدارة بس.")];
   const k=S.stmt||"avail";
   const sw=h("div",{class:"seg",style:"margin:8px 0 12px;display:flex;gap:6px;flex-wrap:wrap"},[["avail","المعروضة"],["sold","المباعة"],["partners","حفارات الشراكة"]].map(([x,l])=>h("button",{class:"btn sm "+(k===x?"on":"ghost"),onclick:()=>{S.stmt=x;render()}},l)));
+  sw.append(h("button",{class:"btn sm gold",onclick:()=>go("draw")},"المسحوبات والاستثمارات"));
   for(const L of ledgerList()) sw.append(h("button",{class:"btn sm "+(k==="L:"+L.id?"on":"ghost"),onclick:()=>{S.stmt="L:"+L.id;render()}},L.short||L.name));
   if(k.startsWith("L:")) return [sw,...stmtLedger(k.slice(2))];
   if(k==="sold") return [sw,...stmtSold()];
   if(k==="partners") return [sw,...stmtPartners()];
   return [sw,...stmtAvail()];
+}
+/* ---------- مسحوبات واستثمارات: installment schedules kept on the ledger docs (ledger.plan) ---------- */
+const PLAN_KINDS=[["draw","مسحوبات م. أسامة فتوح (وحدات شخصية)","#9C4E4E"],["invest","استثمارات أخرى","#2F5D8A"]];
+const planItems=L=>((L.plan&&L.plan.items)||[]).map((x,i)=>({...x,i,L})).sort((a,b)=>String(a.d).localeCompare(String(b.d)));
+function planStat(L){ const it=planItems(L); const due=it.reduce((s,x)=>s+n0(x.a),0), paid=it.filter(x=>x.p).reduce((s,x)=>s+n0(x.a),0);
+  const open=it.filter(x=>!x.p); return {it,due,paid,rem:due-paid,next:open[0]||null,last:it[it.length-1]||null,open}; }
+const plansOf=k=>ledgerList().filter(L=>L.plan&&L.plan.kind===k);
+const addDays=(d,n)=>{const x=new Date(d+"T00:00:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10);};
+function waLink(x){ const P=x.L.plan, ph=String(P.phone||"").replace(/\D/g,""); if(!ph) return null;
+  const msg="رسالة تلقائية - "+(P.owner||"")+"، تحية طيبة. تذكير بموعد قسط مشروع "+(x.L.project||x.L.name)+" بتاريخ "+x.d+" بمبلغ "+nf(x.a)+" جنيه";
+  return h("a",{class:"btn sm gold",href:"https://wa.me/"+ph+"?text="+encodeURIComponent(msg),target:"_blank",rel:"noopener"},"واتساب 📱"); }
+async function planToggle(x){ const L=x.L, items=(L.plan.items||[]).map((y,j)=>j===x.i?{...y,p:!y.p,pAt:!y.p?new Date().toISOString():null,pBy:S.uid}:y);
+  try{ await S.db.doc("ledgers/"+L.id).update({"plan.items":items}); toast(x.p?"رجع مستحق":"اتسجل إنه اتدفع"); }catch(e){ toast("الحفظ ما نجحش"); } }
+function viewDraw(){
+  if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
+  const t=today(), in12=addDays(t,365), soon=addDays(t,7), out=[];
+  const st=k=>plansOf(k).map(L=>({L,...planStat(L)}));
+  const draw=st("draw"), inv=st("invest"), sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
+  const all=[...draw,...inv], up=all.flatMap(p=>p.open).filter(x=>x.d<=in12);
+  const CD=S.ledgers.get("contract-debt"), cd=CD?ledgerTotals(CD.id):null;
+  out.push(stmtHead("المسحوبات والاستثمارات","أقساط الوحدات · مسحوبات م. أسامة · مديونية المجد للمقاولات"),
+    h("div",{class:"kpis"},kpi("المتبقي — مسحوبات",sum(draw,x=>x.rem),"#9C4E4E"),kpi("المتبقي — استثمارات",sum(inv,x=>x.rem),"#2F5D8A"),
+      kpi("مستحق خلال 12 شهر",sum(up,x=>n0(x.a)),"var(--gold)"),kpi("مسحوبات اتدفعت لحد النهارده",sum(draw,x=>x.paid),"var(--green-2)")));
+  if(up.length) out.push(h("div",{class:"card"},h("h3",{},"الأقساط الجاية (12 شهر)"),
+    h("div",{class:"tbl stmt"},h("table",{},h("thead",{},h("tr",{},["التاريخ","المشروع","النوع","المبلغ",""].map(x=>h("th",{},x)))),
+      h("tbody",{},up.sort((a,b)=>a.d.localeCompare(b.d)).map(x=>h("tr",{style:x.d<t?"color:var(--bad)":""},h("td",{},x.d+(x.d<t?" (متأخر)":"")),h("td",{},x.L.project||x.L.name),
+        h("td",{},x.L.plan.kind==="draw"?"مسحوبات":"استثمار"),h("td",{class:"n"},nf(x.a)),h("td",{},x.d<=soon?waLink(x):null))),
+      h("tr",{class:"tot"},h("td",{},"الإجمالي"),h("td",{}),h("td",{}),h("td",{class:"n"},nf(sum(up,x=>n0(x.a)))),h("td",{})))))));
+  const cols=[{l:"المشروع",v:p=>p.L.project||p.L.name},{l:"الوحدة",v:p=>p.L.plan.unit||""},{l:"إجمالي المستحق",v:p=>p.due,n:true},{l:"المدفوع",v:p=>p.paid,n:true},
+    {l:"المتبقي",v:p=>p.rem,n:true,s:p=>"font-weight:700;"+(p.rem?"color:var(--bad)":"")},{l:"القسط الجاي",v:p=>p.next?p.next.d+" — "+nf(p.next.a):"خلص ✅"},{l:"آخر قسط",v:p=>p.last?p.last.d:""}];
+  for(const [k,title,c] of PLAN_KINDS){ const ps=k==="draw"?draw:inv; if(!ps.length) continue;
+    out.push(h("div",{class:"card",style:"border-inline-start:4px solid "+c},h("h3",{},title),
+      k==="draw"?h("p",{class:"muted"},"كل قسط بيتدفع بيتسجل مدين على جاري م. أسامة فتوح (مسحوبات) ودائن على البنك."):null,
+      stmtTable(cols,ps,true),
+      ...ps.map(p=>h("details",{style:"margin-top:8px"},h("summary",{style:"cursor:pointer;font-weight:700"},"جدول أقساط "+(p.L.project||p.L.name)+" ("+p.it.length+" دفعة"+(p.open.length?"، فاضل "+p.open.length:"")+")"),
+        p.L.plan.note?h("p",{class:"muted"},p.L.plan.note):null,
+        h("div",{class:"tbl stmt"},h("table",{},h("thead",{},h("tr",{},["التاريخ","البيان","المبلغ","الحالة",""].map(x=>h("th",{},x)))),
+          h("tbody",{},p.it.map(x=>h("tr",{},h("td",{},x.d),h("td",{},x.t||"قسط"),h("td",{class:"n"},nf(x.a)),
+            h("td",{style:x.p?"":"color:var(--bad)"},x.p?"تم السداد ✅":(x.d<t?"متأخر":"في الانتظار")),
+            h("td",{},can("admin")?h("button",{class:"btn sm ghost",onclick:()=>planToggle(x)},x.p?"رجّعه مستحق":"اتدفع"):null))))))))));
+  }
+  out.push(h("div",{class:"card",style:"border-inline-start:4px solid var(--gold)"},h("h3",{},"مديونية المجد للمقاولات"),
+    CD?h("div",{},h("div",{class:"kpis"},kpi("الرصيد ("+(cd.bal>=0?"مدين":"دائن")+")",Math.abs(cd.bal),"var(--gold)"),kpi("عدد الحركات",cd.n,"var(--green)",true)),
+      h("button",{class:"btn sm gold",onclick:()=>{S.stmt="L:"+CD.id;go("stmt")}},"افتح كشف المديونية ←")):h("p",{class:"empty"},"كشف المديونية مش موجود.")));
+  return out;
 }
 /* ---------- journal entries (تسجيل قيد) ---------- */
 const jvCan=()=>carPriv()&&can("admin");
