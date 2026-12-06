@@ -613,7 +613,7 @@ function itemView(e){
       pr.length?h("span",{style:"font-weight:700;color:var(--green-2)"},"📒 قيد "+pr[0].jeNo+(stale?" (محتاج تحديث)":"")):(S.canEdit&&st==="approved"&&!postPlan(e).skip?h("span",{style:"color:var(--bad)"},"⚠️ مش مترحّل"):null)),
     acts.length?h("div",{class:"acts"},acts):null);
 }
-function docLink(d){ const id=String(d.id||"").replace(/[^A-Za-z0-9]/g,""); return h("a",{href:"/_blob/"+id,target:"_blank",rel:"noopener"},(String(d.type||"").includes("pdf")?"📄 ":"🖼️ ")+(d.name||"مستند")); }
+function docLink(d){ const id=String(d.id||"").replace(/[^A-Za-z0-9]/g,""); return h("a",{href:"/_blob/"+id,target:"_blank",rel:"noopener"},(/pdf|word|document/.test(String(d.type||""))?"📄 ":"🖼️ ")+(d.name||"مستند")); }
 async function shrink(file){ // phone photos -> max 1800px JPEG to keep uploads light
   if(!file.type.startsWith("image/")||file.size<900000) return file;
   try{ const bmp=await createImageBitmap(file); const k=Math.min(1,1800/Math.max(bmp.width,bmp.height));
@@ -990,7 +990,7 @@ function stmtSummary(){
 }
 // bank statements (193xxx) and car rental (362400) stay off the home page; they are still under «الكشوفات»
 const HOME_HIDE=new Set(["362400"]);
-const onHome=L=>{const c=String(L.code||"");return !(L.plan&&L.plan.kind==="draw")&&!c.startsWith("193")&&!HOME_HIDE.has(c)&&!/بنك|البنك/.test(L.name||"");};
+const onHome=L=>{const c=String(L.code||"");return !(L.plan&&(L.plan.kind==="draw"||L.plan.kind==="rent"))&&!c.startsWith("193")&&!HOME_HIDE.has(c)&&!/بنك|البنك/.test(L.name||"");};
 function dashStatements(){
   const m=stmtSummary();
   const tile=(k,title,big,bigL,lines,c)=>h("button",{class:"stile",style:"--c:"+c,onclick:()=>{S.stmt=k;go("stmt")}},
@@ -1242,6 +1242,36 @@ const chunkRows=id=>[...S.lchunks.values()].filter(c=>c.ledger===id).flatMap(c=>
 const lrowsOf=id=>[...chunkRows(id),...[...S.lrows.values()].filter(r=>r.ledger===id).map(r=>({...r,order:1e9+(n0(r.order)%1e9)}))].sort((a,b)=>(a.date||"").localeCompare(b.date||"")||(a.order||0)-(b.order||0));
 const fxSigned=r=>n0(r.fx)*(n0(r.credit)&&!n0(r.debit)?-1:1);
 function ledgerTotals(id){ const rows=lrowsOf(id); const t={n:rows.length,dr:0,cr:0,fx:0}; for(const r of rows){t.dr+=n0(r.debit);t.cr+=n0(r.credit);t.fx+=fxSigned(r);} t.bal=t.dr-t.cr; return t; }
+function planBlock(L){ // contract / installment schedule shown inside a ledger statement
+  const p={L,...planStat(L)}, t=today(), P=L.plan;
+  return h("div",{class:"card",style:"border-inline-start:4px solid var(--gold)"},h("h3",{},P.title||"جدول الدفعات"),
+    P.info&&P.info.length?h("div",{class:"tbl"},h("table",{},h("tbody",{},P.info.map(r=>h("tr",{},h("th",{style:"white-space:nowrap"},r.k),h("td",{},r.v)))))):null,
+    h("div",{class:"kpis",style:"margin-top:10px"},kpi("إجمالي العقد",p.due,"var(--green)"),kpi("اتحصّل",p.paid,"var(--green-2)"),kpi("المتبقي",p.rem,"var(--gold)"),
+      kpi("متأخر",p.open.filter(x=>x.d<t).reduce((s,x)=>s+n0(x.a),0),"var(--bad)")),
+    P.alerts&&P.alerts.length?h("div",{class:"notice"},P.alerts.map(a=>h("div",{},a))):null,
+    h("details",{style:"margin-top:8px"},h("summary",{style:"cursor:pointer;font-weight:700"},"جدول الدفعات ("+p.it.length+" — فاضل "+p.open.length+")"),
+      h("div",{class:"tbl stmt"},h("table",{},h("thead",{},h("tr",{},["م","تاريخ الاستحقاق","البيان","المبلغ","الحالة",""].map(x=>h("th",{},x)))),
+        h("tbody",{},p.it.map((x,k)=>h("tr",{},h("td",{},k+1),h("td",{},x.d),h("td",{},x.t||"دفعة"),h("td",{class:"n"},nf(x.a)),
+          h("td",{style:x.p?"":(x.d<t?"color:var(--bad);font-weight:700":"")},x.p?"اتحصّلت ✅":(x.d<t?"متأخرة":"في الانتظار")),
+          h("td",{},can("admin")?h("button",{class:"btn sm ghost",onclick:()=>planToggle(x)},x.p?"رجّعها":"اتحصّلت"):null))))))));
+}
+function docsBlock(L){ // contracts and papers kept on the ledger (admins only)
+  const docs=L.docs||[];
+  const fileI=h("input",{type:"file",accept:"image/*,application/pdf,.doc,.docx",multiple:true,hidden:true});
+  const upBtn=h("button",{type:"button",class:"btn sm gold",onclick:()=>fileI.click()},"📎 إضافة مستند");
+  fileI.addEventListener("change",async()=>{ const assets=await window.claude?.use?.("assets"); if(!assets){toast("رفع الملفات مش متاح");return;}
+    upBtn.disabled=true; const add=[];
+    for(const file of fileI.files){ upBtn.textContent="جاري رفع "+file.name+"…";
+      try{ const blob=file.type.startsWith("image/")?await shrink(file):file; const r=await assets.upload(blob); add.push({id:r.id,name:file.name,type:blob.type||file.type,at:new Date().toISOString(),by:S.uid}); }
+      catch(x){ toast("الرفع ما نجحش: "+file.name+(x&&x.message?" — "+x.message:"")); } }
+    if(add.length){ try{ await S.db.doc("ledgers/"+L.id).update({docs:[...docs,...add]}); toast("اتضاف"); }catch(e){ toast("الحفظ ما نجحش"); } }
+    fileI.value=""; upBtn.disabled=false; upBtn.textContent="📎 إضافة مستند"; });
+  return h("div",{class:"card"},h("h3",{},"المستندات ("+docs.length+")"),
+    docs.length?h("div",{class:"list"},docs.map((d,i)=>h("div",{class:"meta",style:"justify-content:space-between;border-top:1px solid var(--line);padding:6px 0"},
+      h("span",{},docLink(d),d.at?h("span",{class:"muted"}," · "+String(d.at).slice(0,10)):null),
+      can("admin")?confirmBtn("شيل","متأكد؟",async()=>{try{await S.db.doc("ledgers/"+L.id).update({docs:docs.filter((_,j)=>j!==i)});toast("اتشال")}catch(e){toast("ما نجحش")}}):null))):h("p",{class:"empty"},"مفيش مستندات لسه."),
+    can("admin")?h("div",{style:"margin-top:8px"},upBtn,fileI):null);
+}
 function stmtLedger(id){
   const L=S.ledgers.get(id); if(!L) return [h("p",{class:"empty"},"الكشف ده مش موجود.")];
   let run=0,frun=0; const rows=lrowsOf(id).map((r,i)=>{run+=n0(r.debit)-n0(r.credit);frun+=fxSigned(r);return {...r,i:i+1,run,frun};});
@@ -1254,6 +1284,7 @@ function stmtLedger(id){
   const out=[stmtHead("كشف حساب "+L.name,info.map(x=>x[0]+": "+x[1]).join(" · ")),
     h("div",{class:"kpis"},kpi("إجمالي مدين",t.dr,"var(--green-2)"),kpi("إجمالي دائن",t.cr,"var(--muted)"),kpi("الرصيد بالجنيه ("+(t.bal>=0?"مدين":"دائن")+")",Math.abs(t.bal),t.bal<0?"var(--bad)":"var(--gold)"),hasFx&&!mixed?kpi("الرصيد"+(cur?" بال"+cur:" بالعملة"),t.fx,"#7A4E9C"):kpi("عدد الحركات",t.n,"var(--green)",true)),
     L.note?h("p",{class:"muted"},L.note):null,
+    L.plan&&L.plan.kind==="rent"?planBlock(L):null, docsBlock(L),
     rows.length>40?(()=>{const m={};for(const r of rows){const k=(r.date||"").slice(0,7);(m[k]=m[k]||{k,n:0,dr:0,cr:0,run:0});m[k].n++;m[k].dr+=n0(r.debit);m[k].cr+=n0(r.credit);m[k].run=r.run;}
       const mr=Object.values(m).sort((a,b)=>a.k.localeCompare(b.k));
       return h("div",{class:"card"},h("h3",{},"ملخص بالشهر"),stmtTable([{l:"الشهر",v:r=>r.k},{l:"حركات",v:r=>r.n,n:true},{l:"مدين",v:r=>r.dr,n:true},{l:"دائن",v:r=>r.cr,n:true},{l:"الرصيد آخر الشهر",v:r=>r.run,n:true,sum:false}],mr,true));})():null,
