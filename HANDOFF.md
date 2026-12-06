@@ -8,7 +8,8 @@
 | `app/fb-shim.js` | بيدي البرنامج نفس واجهة `claude.use("db"/"user"/"assets"/"downloads")`، وهو شغال على Firestore والدخول بحساب Google. ملفات الفواتير متخزنة في Firestore (مجموعة `blobs`، مقسمة لأجزاء base64) |
 | `app/firebase-config.js` | **فاضي — لازم يتحط فيه firebaseConfig بتاع المشروع** |
 | `firestore.rules` | قواعد الحماية، بنفس صلاحيات النسخة القديمة |
-| `build-app.py` | بيعيد بناء `app/index.html` من صفحة الـ artifact: `python3 build-app.py <artifact.html> app/index.html` |
+| `build-app.py` | كان بيبني `app/index.html` من صفحة الـ artifact. **ما تستخدموش تاني:** `app/index.html` اتعدّل مباشرة بعد النقل (أزرار عمولات وسمسرة ومبادرات وإصلاحات وصيانة، وأسماء الأزرار)، وإعادة البناء هتمسح التعديلات دي |
+| `backup/` | سكريبت Google Apps Script بيعمل نسخة احتياطية على Drive كل يوم الساعة 5 الصبح بتوقيت القاهرة |
 
 ## الصلاحيات
 - `config/access` = `{owner, admins[]}` بالإيميلات.

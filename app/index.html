@@ -156,12 +156,18 @@ document.getElementById("logo").src="data:image/png;base64,"+document.getElement
 
 /* ---------- constants ---------- */
 const TYPES={
-  expense:{name:"مصروف",plural:"المصروفات",color:"var(--green-2)",hint:"إيجار، صيانة، نقل، ضيافة…"},
-  advance:{name:"سلفة عامل",plural:"سلف العاملين",color:"var(--gold)",hint:"صرف سلفة أو خصم من الراتب"},
+  expense:{name:"مصروفات إدارية",plural:"المصروفات",color:"var(--green-2)",hint:"إيجار، كهرباء، نقل، ضيافة…"},
+  advance:{name:"سلف عاملين",plural:"سلف العاملين",color:"var(--gold)",hint:"صرف سلفة أو خصم من الراتب"},
   fuel:{name:"وقود",plural:"الوقود",color:"#C9822B",hint:"سولار وبنزين للمعدات والعربيات"},
   oil:{name:"زيوت",plural:"الزيوت",color:"#4F7F6E",hint:"زيت محرك وهيدروليك وشحم"},
   custody:{name:"عهدة",plural:"العُهد",color:"#2F5D8A",hint:"استلام عهدة نقدية أو ردها"}
 };
+const SUBS=[
+  {cat:"عمولات وسمسرة",hint:"عمولات بيع وشراء العربيات والسمسرة",color:"#7A4E9E"},
+  {cat:"مبادرات",hint:"رسوم مبادرات استيراد السيارات",color:"#B5533C"},
+  {cat:"إصلاحات وصيانة",hint:"إصلاح وصيانة العربيات والمعدات",color:"#3D6E9E"}];
+const SUBCATS=SUBS.map(x=>x.cat);
+const entryLabel=e=>e.type==="expense"&&SUBCATS.includes(e.category)?e.category:TYPES[e.type].name;
 const SPEND=["expense","advance","fuel","oil"];
 const PERMS={expense:"تسجيل مصروفات",advance:"تسجيل سلف",fuel:"تسجيل وقود",oil:"تسجيل زيوت",custody:"تسجيل عهدة",viewAll:"رؤية كل الحركات",review:"مراجعة (المرحلة الأولى)",approve:"اعتماد نهائي",reports:"التقارير",admin:"الإعدادات والمستخدمين"};
 const PRESETS={
@@ -336,7 +342,7 @@ function refresh(){
   render();
 }
 function renderHeader(){ document.getElementById("whoName").textContent=personName(S.uid); document.getElementById("whoRole").textContent=roleName(S.uid); }
-function go(v){ S.view=v; S.adminDirty=false; if(v!=="add") S.editing=null; try{location.hash=v}catch(e){} render(); window.scrollTo(0,0); }
+function go(v){ S.view=v; S.adminDirty=false; if(v!=="add"){ S.editing=null; S.addSub=null; } try{location.hash=v}catch(e){} render(); window.scrollTo(0,0); }
 function render(){
   document.getElementById("whoName").textContent=personName(S.uid);
   document.getElementById("whoRole").textContent=roleName(S.uid);
@@ -406,7 +412,8 @@ function viewHome(){
   const types=entryTypes();
   if(types.length){
     out.push(h("h2",{},"تسجيل حركة جديدة"));
-    out.push(h("div",{class:"quick"},types.map(t=>h("button",{class:"qbtn",style:"--c:"+TYPES[t].color,onclick:()=>{S.addType=t;S.editing=null;go("add")}},h("b",{},TYPES[t].name),h("span",{},TYPES[t].hint)))));
+    out.push(h("div",{class:"quick"},types.flatMap(t=>[h("button",{class:"qbtn",style:"--c:"+TYPES[t].color,onclick:()=>{S.addType=t;S.addSub=null;S.editing=null;go("add")}},h("b",{},TYPES[t].name),h("span",{},TYPES[t].hint)),
+      ...(t==="expense"?SUBS.map(x=>h("button",{class:"qbtn",style:"--c:"+x.color,onclick:()=>{S.addType="expense";S.addSub=x.cat;S.editing=null;go("add")}},h("b",{},x.cat),h("span",{},x.hint))):[])])));
   }
   const mine=[...S.entries.values()].filter(e=>e.uid===S.uid).sort(byDate);
   const pend=mine.filter(e=>statusOf(e)==="pending").length, rej=mine.filter(e=>statusOf(e)==="rejected").length;
@@ -442,14 +449,16 @@ function viewAdd(){
   const types=entryTypes(); if(!types.length) return [h("div",{class:"card"},h("p",{},"مفيش صلاحية تسجيل على حسابك."))];
   if(!types.includes(S.addType)) S.addType=types[0];
   const t=S.addType, e=S.editing||{}, L=lists();
-  const seg=h("div",{class:"seg"},types.map(k=>h("button",{type:"button",class:"btn sm "+(k===t?"on":"ghost"),onclick:()=>{S.addType=k;S.editing=null;render()}},TYPES[k].name)));
+  const sub=t==="expense"&&!S.editing?S.addSub:null;
+  const seg=h("div",{class:"seg"},types.flatMap(k=>[h("button",{type:"button",class:"btn sm "+(k===t&&!sub?"on":"ghost"),onclick:()=>{S.addType=k;S.addSub=null;S.editing=null;render()}},TYPES[k].name),
+    ...(k==="expense"?SUBS.map(x=>h("button",{type:"button",class:"btn sm "+(sub===x.cat?"on":"ghost"),onclick:()=>{S.addType="expense";S.addSub=x.cat;S.editing=null;render()}},x.cat)):[])]));
   const f=h("form",{}); const fAppend=f.append.bind(f); f.append=(...k)=>fAppend(...k.flat().filter(x=>x!=null&&x!==false));
   const dateI=h("input",{id:"f-date",type:"date",required:true,value:e.date||today(),max:"2100-12-31"});
   const noteI=h("textarea",{id:"f-note",placeholder:"أي تفاصيل إضافية (اختياري)"},e.note||"");
   const missing=[];
   if(t==="expense"){
     if(!L.categories.length) missing.push("بنود المصروفات");
-    f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"بند المصروف",sel("f-cat",L.categories,e.category))),
+    f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"بند المصروف",sel("f-cat",sub?[sub]:L.categories.filter(c=>!SUBCATS.includes(c)||c===e.category).concat(e.category&&SUBCATS.includes(e.category)&&!L.categories.includes(e.category)?[e.category]:[]),sub||e.category))),
       h("label",{},"البيان",h("input",{id:"f-desc",required:true,value:e.desc||"",placeholder:"مثلاً: فاتورة كهرباء المعرض"})),
       h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
         h("label",{},"طريقة الدفع",sel("f-pay",L.pay.length?L.pay:["نقدي"],e.pay||(L.pay[0]||"نقدي")))),
@@ -518,7 +527,7 @@ function viewAdd(){
     saveB.disabled=true; const ok=await saveEntry(d,S.editing&&S.editing.id,owner); saveB.disabled=false;
     if(ok){ if(S.editing){S.editing=null;go("log")} else { f.reset(); dateI.value=today(); render(); } }
   });
-  const out=[h("h2",{},S.editing?"تعديل حركة":"تسجيل "+TYPES[t].name)];
+  const out=[h("h2",{},S.editing?"تعديل حركة":"تسجيل "+(sub||TYPES[t].name))];
   if(!S.editing) out.push(seg);
   if(missing.length) out.push(h("div",{class:"notice"},"القائمة دي لسه فاضية: "+missing.join("، ")+". المدير يضيفها من شاشة الإدارة."));
   out.push(h("div",{class:"card"},f));
@@ -547,7 +556,7 @@ function itemView(e){
   const by=[]; if(ap&&ap.reviewedBy&&(st==="reviewed"||st==="approved")) by.push("راجعها: "+personName(ap.reviewedBy)); if(ap&&ap.approvedBy&&st==="approved") by.push("اعتمدها: "+personName(ap.approvedBy));
   return h("div",{class:"item",style:"--c:"+TYPES[e.type].color},
     h("div",{class:"ttl"},a),h("div",{class:"amt"},fmt(e.amount)),
-    h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),h("span",{},TYPES[e.type].name),h("span",{},e.date||""),
+    h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),h("span",{},entryLabel(e)),h("span",{},e.date||""),
       b?h("span",{},b):null, e.uid!==S.uid?h("span",{},"العهدة: "+personName(e.uid)):null, e.createdBy&&e.createdBy!==e.uid?h("span",{},"سجّلها: "+personName(e.createdBy)):null,
       e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
       (e.docs||[]).map(d=>h("span",{class:"doc"},docLink(d))),
@@ -978,7 +987,7 @@ async function ensureLedger(code,name,cc){ // the statement (كشف) an account'
 }
 /* custody holders are data entry only: every approved movement posts a journal entry,
    and the holder's side is always their custody account (عهدة) */
-const ACCT_DEF={cat:{"إيجار المعرض":"362220","كهرباء ومياه":"381300","رواتب وأجور":"382000","صيانة سيارات":"363110","صيانة حفارات ومعدات":"363110","قطع غيار":"371200","نقل وشحن":"365000","دعاية وإعلان":"383120","أدوات مكتبية":"381400","ضيافة ونثريات":"381600","رسوم حكومية وتراخيص":"363800","تأمين":"383170","اتصالات وإنترنت":"381800","م شحن":"365000","م ضيافة":"381600"},
+const ACCT_DEF={cat:{"عمولات وسمسرة":"364000","مبادرات":"341120","إصلاحات وصيانة":"363110","إيجار المعرض":"362220","كهرباء ومياه":"381300","رواتب وأجور":"382000","صيانة سيارات":"363110","صيانة حفارات ومعدات":"363110","قطع غيار":"371200","نقل وشحن":"365000","دعاية وإعلان":"383120","أدوات مكتبية":"381400","ضيافة ونثريات":"381600","رسوم حكومية وتراخيص":"363800","تأمين":"383170","اتصالات وإنترنت":"381800","م شحن":"365000","م ضيافة":"381600"},
   fuel:"371100",oil:"371100",advance:"321000",pay:{"نقدي":"194100"}};
 function acctCfg(){ const a=(S.settings&&S.settings.acct)||{};
   return {cat:{...ACCT_DEF.cat,...(a.cat||{})},fuel:a.fuel||ACCT_DEF.fuel,oil:a.oil||ACCT_DEF.oil,advance:a.advance||ACCT_DEF.advance,pay:{...ACCT_DEF.pay,...(a.pay||{})},holders:a.holders||{}}; }
@@ -1294,7 +1303,7 @@ function acctCard(){ // which chart account each list item posts to
     coaDatalist(),
     h("p",{class:"muted"},"أصحاب العهد بيدخلوا بيانات بس. أول ما الحركة تتعتمد نهائي بيتعمل قيد لوحده: المصروف مدين على حساب البند، والدائن دايماً حساب عهدة صاحبها. استلام العهدة: العهدة مدين والخزينة أو البنك دائن."),
     h("h3",{},"حساب عهدة كل شخص"),...hs.map(u=>inp(()=>M.holders[u]||custodyGuess(u),v=>M.holders[u]=v,personName(u))),
-    h("h3",{},"بنود المصروفات (مدين)"),...L.categories.map(c=>inp(()=>M.cat[c],v=>M.cat[c]=v,c)),
+    h("h3",{},"بنود المصروفات (مدين)"),...L.categories.concat(SUBCATS.filter(c=>!L.categories.includes(c))).map(c=>inp(()=>M.cat[c],v=>M.cat[c]=v,c)),
     h("h3",{},"وقود وزيوت وسلف (مدين)"),inp(()=>M.fuel,v=>M.fuel=v,"الوقود"),inp(()=>M.oil,v=>M.oil=v,"الزيوت"),inp(()=>M.advance,v=>M.advance=v,"سلف العاملين"),
     h("h3",{},"مصدر العهدة حسب طريقة الاستلام (دائن)"),...(L.pay.length?L.pay:["نقدي"]).map(p=>inp(()=>M.pay[p],v=>M.pay[p]=v,p)),
     h("div",{class:"acts",style:"display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"},save,
