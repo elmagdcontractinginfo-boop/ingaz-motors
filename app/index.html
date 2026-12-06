@@ -70,7 +70,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;
 input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-width:0}
 textarea{min-height:90px}
 .seg{display:flex;gap:8px;flex-wrap:wrap}
-.seg button{flex:1;min-width:max-content}
+.seg button{flex:1;min-width:min(max-content,100%);max-width:100%;white-space:normal}
 button{font:inherit;cursor:pointer}
 .btn{border:0;border-radius:12px;padding:12px 16px;font-weight:800;font-size:15px;background:var(--green);color:var(--surface)}
 .btn.gold{background:var(--gold);color:#fff}
@@ -259,7 +259,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   S.canEdit=(await user?.canEdit())??false;
   S.canWrite=user?await user.can("data.write"):null;
   if(user&&S.uid){ const me=await user.me(); if(me&&me.name) S.names[S.uid]=me.name; }
-  if(!S.uid){ renderNoDb("مش قادرين نتعرف على حسابك. افتح التطبيق وانت مسجّل دخول في claude.ai."); return; }
+  if(!S.uid){ renderNoDb("مش قادرين نتعرف على حسابك. اخرج وادخل تاني بحساب Google."); return; }
   // register myself so the manager can give me permissions
   if(S.canWrite!==false){
     try{ const m=db.doc("members/"+safeSeg(S.uid)); const g=await m.get(); if(!g.exists) await m.set({uid:S.uid,joinedAt:new Date().toISOString()}); else S.myClaim=g.data().claimName||null; }catch(e){ S.regFail=(e&&e.code)||"error"; }
@@ -327,7 +327,7 @@ async function setApproval(e,status,note,quiet){
   else if(status==="approved"){const wasRev=prev.status==="reviewed"&&statusOf(e)==="reviewed";d.reviewedBy=wasRev?prev.reviewedBy:S.uid;d.reviewedAt=wasRev?prev.reviewedAt:now;d.approvedBy=S.uid;d.approvedAt=now;}
   else if(status==="rejected"){d.rejectedBy=S.uid;d.rejectedAt=now;d.stage=can("approve")&&statusOf(e)==="reviewed"?"approve":"review";}
   try{ await S.db.doc("approvals/"+safeSeg(e.uid+"_"+e.id)).set(d); if(!quiet) toast({reviewed:"اتراجعت واتبعتت للاعتماد",approved:"تم الاعتماد النهائي",rejected:"تم الرفض",pending:"رجعت للمراجعة"}[status]); }
-  catch(x){ if(!quiet) toast("المراجعة والاعتماد محتاجين صلاحية Editor في مشاركة التطبيق"); return false; }
+  catch(x){ if(!quiet) toast("المراجعة والاعتماد محتاجين إن حسابك يكون في قايمة المديرين (⚙️ أدوات ← المديرين)"); return false; }
   if(S.canEdit) try{
     if(status==="approved"){ const r=await autoPost(e); if(!quiet&&r.err) toast("اتعتمد ✓ — بس القيد ما اترحّلش: "+r.err); else if(!quiet&&r.no) toast("تم الاعتماد وترحيل قيد "+r.no+" لكشف العهدة"); }
     else if(postedRows(e).length) await unpost(e);
@@ -381,7 +381,7 @@ function entryTypes(){ return Object.keys(TYPES).filter(t=>can(t)); }
 function renderNoDb(msg){
   document.getElementById("whoName").textContent="";document.getElementById("whoRole").textContent="غير متصل";
   document.getElementById("main").replaceChildren(h("div",{class:"card"},h("h2",{},"التطبيق محتاج تسجيل دخول"),
-    h("p",{},msg||"افتح الرابط من حسابك في claude.ai (من الموبايل أو الكمبيوتر). لو لسه مش متضاف، اطلب من المدير يضيفك من زرار المشاركة بصلاحية Editor.")));
+    h("p",{},msg||"ادخل بحساب Google بتاعك. لو لسه مش متضاف، اطلب من الإدارة تفعّل حسابك.")));
 }
 
 /* ---------- home ---------- */
@@ -390,7 +390,7 @@ function viewHome(){
   if(!perms.length){
     if(S.regFail||S.canWrite===false){
       out.push(h("div",{class:"card"},h("h2",{},"أهلاً بيك"),h("p",{},"التطبيق اتفتح، بس حسابك محتاج صلاحية أعلى عشان تقدر تسجّل."),
-        h("div",{class:"notice bad"},"ابعت لمحمود دعبس يغيّر صلاحيتك في المشاركة (Share) إلى Editor، وبعدين اقفل الصفحة وافتحها تاني.")));
+        h("div",{class:"notice bad"},"كلّم الإدارة تفعّل حسابك، وبعدين اقفل البرنامج وافتحه تاني.")));
       return out;
     }
     const taken=new Set(Object.values(S.roles).map(r=>r&&r.label).filter(Boolean));
@@ -475,7 +475,7 @@ function viewAdd(){
     const ppl=giver?holders().filter(u=>u!==S.uid||S.isOwner):[S.uid];
     f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"نوع الحركة",sel("f-kind",["استلام عهدة","رد عهدة"],e.kind||"استلام عهدة"))),
       giver&&!S.editing?h("label",{},"صاحب العهدة",h("select",{id:"f-holder",required:true},ppl.map(u=>h("option",{value:u,selected:u===S.uid},personName(u)+(u===S.uid?" (أنت)":"")))),
-        ppl.length<2?h("span",{class:"muted",style:"font-weight:400"},"مهند وكاظم ومحمد رزق هيظهروا هنا بعد ما يتضافوا من Share، ويفتحوا الرابط مرة، ويتحددلهم دور «صاحب عهدة» من الإدارة."):null):h("span",{}),
+        ppl.length<2?h("span",{class:"muted",style:"font-weight:400"},"أصحاب العهد هيظهروا هنا بعد ما يفتحوا رابط البرنامج ويدخلوا بحساب Google، ويتحددلهم دور «صاحب عهدة» من الإدارة."):null):h("span",{}),
       h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
         h("label",{},"طريقة الاستلام",sel("f-pay",L.pay.length?L.pay:["نقدي"],e.pay||(L.pay[0]||"نقدي")))),
       h("label",{},"من مين / لمين",h("input",{id:"f-vendor",value:e.vendor||"",placeholder:"مثلاً: م. أسامة، الخزينة، البنك"})));
@@ -1132,7 +1132,7 @@ function viewCoa(){
           h("div",{class:"list",style:"margin-top:6px"},part.map(a=>{const L=ledgerByCode(a.code);
             return h("div",{class:"meta",style:"justify-content:space-between;border-top:1px solid var(--line);padding:5px 0;gap:6px"},
               h("span",{},h("b",{dir:"ltr"},a.code)," — "+a.name,a.dir&&a.dir!==a.name?h("span",{class:"muted"}," · "+a.dir):null),
-              L?h("button",{class:"btn sm ghost",onclick:()=>{S.stmt="L:"+L.id;S.coaQ="";go("stmt")}},"الكشف ("+ledgerTotals(L.id).n+")"):null);})));}));
+              L?h("button",{class:"btn sm ghost",onclick:()=>{S.stmt="L:"+L.id;S.coaQ="";go("stmt")}},"الكشف ("+ledgerTotals(L.id).n+")"):null);})));}).filter(Boolean));
   };
   q.addEventListener("input",draw); draw(); out.push(h("div",{class:"card"},q),box); return out;
 }
@@ -1375,7 +1375,7 @@ function staffCard(){
       sel.addEventListener("change",()=>{S.adminDirty=true});
       status=h("div",{},h("span",{class:"pill p-pending"},"لسه مش متفعّل"),h("div",{class:"row",style:"margin-top:6px;align-items:end"},h("label",{},"الحساب",sel),
         h("button",{class:"btn sm ok",type:"button",onclick:()=>{if(!sel.value){toast("اختار الحساب");return;}act(sel.value,x.name)}},"فعّل")));}
-    else status=h("div",{},h("span",{class:"pill p-pending"},"لسه ما فتحش التطبيق"),h("div",{class:"muted",style:"font-size:12px;margin-top:4px"},"اتأكد إنه متضاف في Share بصلاحية Editor، وخليه يفتح الرابط ويختار اسمه."));
+    else status=h("div",{},h("span",{class:"pill p-pending"},"لسه ما فتحش التطبيق"),h("div",{class:"muted",style:"font-size:12px;margin-top:4px"},"ابعتله رابط البرنامج يدخل بالإيميل ده ويختار اسمه."));
     return h("div",{class:"item",style:"--c:"+(accs.length?"var(--green-2)":claim?"var(--gold)":"var(--line)")},
       h("div",{class:"ttl"},x.name),h("div",{},confirmBtn("مسح","متأكد؟",async()=>{try{await S.db.doc("staff/"+x.id).delete();toast("اتمسح")}catch(e){toast("المسح ما نجحش")}})),
       h("div",{class:"meta"},h("span",{},x.role||""),x.email?h("span",{dir:"ltr"},x.email):h("span",{},"من غير إيميل")),status);
@@ -1410,7 +1410,7 @@ function userRow(u){
   return h("div",{class:"item",style:"--c:var(--gold)"},h("div",{class:"ttl"},personName(u),(S.memberDocs.get(u)||{}).claimName&&!r.role?h("span",{class:"muted",style:"font-size:12px;margin-inline-start:8px"},"(طالب يتفعّل باسم "+S.memberDocs.get(u).claimName+")"):null,
     (S.memberDocs.get(u)||{}).joinedAt?h("div",{class:"muted",style:"font-size:12px;font-weight:600"},"فتح التطبيق أول مرة: "+new Date(S.memberDocs.get(u).joinedAt).toLocaleString("ar-EG",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})):null),h("div",{},isMe?h("span",{class:"pill p-approved"},"المالك"):null),
     h("div",{class:"meta",style:"flex-direction:column;align-items:stretch"},pick,nameI,isMe?h("span",{},"المالك: "+OWNER_ROLE+" — بيراجع ويدير، والاعتماد النهائي لرئيس مجلس الإدارة أو المدير المالي."):roleSel,isMe?null:boxes,
-      !isMe&&needsEditor?h("span",{style:"color:var(--warn)"},"الاعتماد والتقارير والإدارة بيشتغلوا بس لو الشخص Editor في المشاركة."):null),
+      !isMe&&needsEditor?h("span",{style:"color:var(--warn)"},"الاعتماد والتقارير والإدارة بيشتغلوا بس لو إيميل الشخص في قايمة المديرين (⚙️ أدوات ← المديرين)."):null),
     h("div",{class:"acts"},save));
 }
 </script>
