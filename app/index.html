@@ -1003,7 +1003,7 @@ function dashStatements(){
       tile("avail","العربيات المعروضة",m.avVal,"قيمة المعروض بسعر البيع (ج.م)",[m.av.length+" عربية/صنف",m.avBuy?"تكلفة شرائها: "+nf(m.avBuy):null],"var(--green-2)"),
       tile("sold","العربيات المباعة",m.profit,"صافي الربح (ج.م)",[m.sd.length+" عربية","البيع: "+nf(m.sale),"الشراء: "+nf(m.buy)],"var(--gold)"),
       tile("partners","حفارات الشراكة",m.p.due,"صافي المستحق للشركاء (ج.م)",[m.ex+" حفار","التكلفة: "+nf(m.p.cost),"الإيراد: "+nf(m.p.revenue)],"#2F5D8A"),
-      ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")})));
+      ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return L.fxMain?tile("L:"+L.id,L.name,t.fx,"الرصيد بال"+(L.currency||"عملة")+" — "+(t.fx>=0?"مدين":"دائن"),[t.n+" حركة","المحصّل: "+nf(t.cr)+" ج.م"],"#7A4E9C"):tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")})));
 }
 function viewStmt(){
   if(!carPriv()) return [h("p",{class:"empty"},"الكشوفات دي للإدارة بس.")];
@@ -1247,7 +1247,7 @@ function stmtLedger(id){
   let run=0,frun=0; const rows=lrowsOf(id).map((r,i)=>{run+=n0(r.debit)-n0(r.credit);frun+=fxSigned(r);return {...r,i:i+1,run,frun};});
   const t=ledgerTotals(id), cur=L.currency||"", hasFx=rows.some(r=>n0(r.fx)), mixed=!!L.fxMixed;
   const cols=[{l:"م",v:r=>r.i},{l:"تاريخ الحركة",v:r=>r.date},{l:"البيان",v:r=>(r.jeNo?"قيد "+r.jeNo+" — ":"")+r.desc},
-    ...(hasFx?[{l:"المبلغ"+(cur?" ("+cur+")":""),v:r=>n0(r.fx)?fxSigned(r):"",n:true,s:r=>fxSigned(r)<0?"color:var(--bad)":""},{l:"سعر الصرف",v:r=>n0(r.fx)?((n0(r.debit)||n0(r.credit))/n0(r.fx)).toFixed(4):""},...(mixed?[]:[{l:"الرصيد"+(cur?" ("+cur+")":""),v:r=>r.frun,n:true,sum:false}])]:[]),
+    ...(hasFx?[{l:"المبلغ"+(cur?" ("+cur+")":""),v:r=>n0(r.fx)?fxSigned(r):"",n:true,s:r=>fxSigned(r)<0?"color:var(--bad)":""},{l:"سعر الصرف",v:r=>n0(r.fx)&&(n0(r.debit)||n0(r.credit))?((n0(r.debit)||n0(r.credit))/n0(r.fx)).toFixed(4):""},...(mixed?[]:[{l:"الرصيد"+(cur?" ("+cur+")":""),v:r=>r.frun,n:true,sum:false}])]:[]),
     {l:"مدين",v:r=>n0(r.debit)||"",n:true},{l:"دائن",v:r=>n0(r.credit)||"",n:true},
     {l:"الرصيد (ج.م)",v:r=>r.run,n:true,sum:false,s:r=>"font-weight:700;"+(r.run<0?"color:var(--bad)":"")},{l:"مركز التكلفة",v:r=>r.cc||L.project||""}];
   const info=[["الكود",L.code],["الحساب",L.group],["مركز التكلفة",L.project],["الشركة المنفذة",L.company]].filter(x=>x[1]);
