@@ -156,7 +156,7 @@ document.getElementById("logo").src="data:image/png;base64,"+document.getElement
 
 /* ---------- constants ---------- */
 const TYPES={
-  expense:{name:"مصروفات إدارية",plural:"المصروفات",color:"var(--green-2)",hint:"إيجار، كهرباء، نقل، ضيافة…"},
+  expense:{name:"مصروف",plural:"المصروفات",color:"var(--green-2)",hint:"إيجار، عمولات، مبادرات، صيانة، ضيافة…"},
   advance:{name:"سلف عاملين",plural:"سلف العاملين",color:"var(--gold)",hint:"صرف سلفة أو خصم من الراتب"},
   fuel:{name:"وقود",plural:"الوقود",color:"#C9822B",hint:"سولار وبنزين للمعدات والعربيات"},
   oil:{name:"زيوت",plural:"الزيوت",color:"#4F7F6E",hint:"زيت محرك وهيدروليك وشحم"},
@@ -377,7 +377,8 @@ function renderNav(){
     b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true">'+ICONS[k]+'</svg>'; b.append(h("span",{},l)); nav.append(b);
   }
 }
-function entryTypes(){ return Object.keys(TYPES).filter(t=>can(t)); }
+const REG_TYPES=["expense","custody"];
+function entryTypes(){ return REG_TYPES.filter(t=>can(t)); }
 function renderNoDb(msg){
   document.getElementById("whoName").textContent="";document.getElementById("whoRole").textContent="غير متصل";
   document.getElementById("main").replaceChildren(h("div",{class:"card"},h("h2",{},"التطبيق محتاج تسجيل دخول"),
@@ -413,7 +414,7 @@ function viewHome(){
   if(types.length){
     out.push(h("h2",{},"تسجيل حركة جديدة"));
     out.push(h("div",{class:"quick"},types.flatMap(t=>[h("button",{class:"qbtn",style:"--c:"+TYPES[t].color,onclick:()=>{S.addType=t;S.addSub=null;S.editing=null;go("add")}},h("b",{},TYPES[t].name),h("span",{},TYPES[t].hint)),
-      ...(t==="expense"?SUBS.map(x=>h("button",{class:"qbtn",style:"--c:"+x.color,onclick:()=>{S.addType="expense";S.addSub=x.cat;S.editing=null;go("add")}},h("b",{},x.cat),h("span",{},x.hint))):[])])));
+      ])));
   }
   const mine=[...S.entries.values()].filter(e=>e.uid===S.uid).sort(byDate);
   const pend=mine.filter(e=>statusOf(e)==="pending").length, rej=mine.filter(e=>statusOf(e)==="rejected").length;
@@ -446,19 +447,20 @@ const ADV_KINDS=["سلفة","خصم من الراتب","سداد نقدي"];
 function opt(id,opts,val,ph){ return h("select",{id},h("option",{value:""},ph),opts.map(o=>h("option",{value:o,selected:o===val},o)),val&&!opts.includes(val)?h("option",{value:val,selected:true},val):null); }
 function sel(id,opts,val,ph){ return h("select",{id,required:true},h("option",{value:""},ph||"اختار…"),opts.map(o=>h("option",{value:o,selected:o===val},o))); }
 function viewAdd(){
-  const types=entryTypes(); if(!types.length) return [h("div",{class:"card"},h("p",{},"مفيش صلاحية تسجيل على حسابك."))];
+  const types=entryTypes(); if(S.editing&&TYPES[S.editing.type]&&!types.includes(S.editing.type)&&can(S.editing.type)) types.push(S.editing.type);
+  if(!types.length) return [h("div",{class:"card"},h("p",{},"مفيش صلاحية تسجيل على حسابك."))];
   if(!types.includes(S.addType)) S.addType=types[0];
   const t=S.addType, e=S.editing||{}, L=lists();
   const sub=t==="expense"&&!S.editing?S.addSub:null;
   const seg=h("div",{class:"seg"},types.flatMap(k=>[h("button",{type:"button",class:"btn sm "+(k===t&&!sub?"on":"ghost"),onclick:()=>{S.addType=k;S.addSub=null;S.editing=null;render()}},TYPES[k].name),
-    ...(k==="expense"?SUBS.map(x=>h("button",{type:"button",class:"btn sm "+(sub===x.cat?"on":"ghost"),onclick:()=>{S.addType="expense";S.addSub=x.cat;S.editing=null;render()}},x.cat)):[])]));
+    ]));
   const f=h("form",{}); const fAppend=f.append.bind(f); f.append=(...k)=>fAppend(...k.flat().filter(x=>x!=null&&x!==false));
   const dateI=h("input",{id:"f-date",type:"date",required:true,value:e.date||today(),max:"2100-12-31"});
   const noteI=h("textarea",{id:"f-note",placeholder:"أي تفاصيل إضافية (اختياري)"},e.note||"");
   const missing=[];
   if(t==="expense"){
     if(!L.categories.length) missing.push("بنود المصروفات");
-    f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"بند المصروف",sel("f-cat",sub?[sub]:L.categories.filter(c=>!SUBCATS.includes(c)||c===e.category).concat(e.category&&SUBCATS.includes(e.category)&&!L.categories.includes(e.category)?[e.category]:[]),sub||e.category))),
+    f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"بند المصروف",sel("f-cat",L.categories.concat(SUBCATS.filter(c=>!L.categories.includes(c))).concat(e.category&&!L.categories.includes(e.category)&&!SUBCATS.includes(e.category)?[e.category]:[]),e.category))),
       h("label",{},"البيان",h("input",{id:"f-desc",required:true,value:e.desc||"",placeholder:"مثلاً: فاتورة كهرباء المعرض"})),
       h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
         h("label",{},"طريقة الدفع",sel("f-pay",L.pay.length?L.pay:["نقدي"],e.pay||(L.pay[0]||"نقدي")))),
