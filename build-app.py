@@ -3,6 +3,8 @@ import re, sys
 src = open(sys.argv[1], encoding="utf-8").read()
 body = re.sub(r"^[\s\S]*?<body>", "", src, count=1)
 body = re.sub(r"</body></html>\s*$", "", body)
+# header subtitle
+body = body.replace("<span>التشغيل اليومي</span>", "<span>معرض السيارات</span>", 1)
 V = "10.12.2"
 head = f'''<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">

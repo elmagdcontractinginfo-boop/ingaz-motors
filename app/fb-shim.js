@@ -95,7 +95,7 @@
   async function ownerExtras() {
     if (/tools\.html/.test(location.pathname)) return;
     var t = document.createElement("a"); t.id = "fb-tools-btn"; t.href = "tools.html"; t.textContent = "⚙️ أدوات";
-    // in the top bar right after the "إنجاز موتورز — التشغيل اليومي" title
+    // in the top bar right after the "إنجاز موتورز — معرض السيارات" title
     var title = document.querySelector("header.top .t");
     if (title) {
       t.style.cssText = "flex:none;border:1px solid var(--line,#E3E0D6);border-radius:10px;padding:5px 10px;background:var(--green-soft,#E3F1EC);" +
