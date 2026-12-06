@@ -17,7 +17,7 @@ var FOLDER = "إنجاز موتورز - نسخ احتياطية";
 var HOUR = 5;          // الساعة اللي النسخة بتتعمل فيها (بتوقيت القاهرة، 0-23)
 var KEEP_DAYS = 30;    // النسخ الأقدم من كده بتتمسح
 var SUMMARY_HOUR = 8;  // ميعاد الملخص اليومي على الإيميل (بتوقيت القاهرة)
-var APP_URL = "https://elmagdcontractinginfo-boop.github.io/ingaz-motors/app/";
+var APP_URL = "https://injaz-motors.web.app/";
 var COLLS = ["config", "members", "profiles", "approvals", "cars", "carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa", "blobs"];
 var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT + "/databases/(default)/documents";
 
