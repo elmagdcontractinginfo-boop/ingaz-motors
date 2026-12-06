@@ -171,14 +171,16 @@ const SUBCATS=SUBS.map(x=>x.cat);
 const entryLabel=e=>e.type==="expense"&&SUBCATS.includes(e.category)?e.category:TYPES[e.type].name;
 const SPEND=["expense","advance","fuel","oil"];
 const PERMS={expense:"تسجيل مصروفات",advance:"تسجيل سلف",fuel:"تسجيل وقود",oil:"تسجيل زيوت",custody:"تسجيل عهدة",viewAll:"رؤية كل الحركات",review:"مراجعة (المرحلة الأولى)",approve:"اعتماد نهائي",reports:"التقارير",admin:"الإعدادات والمستخدمين"};
+const HOLDER=["expense","advance","fuel","oil","custody"];
 const PRESETS={
-  "مدير الحسابات (مراجعة)":["expense","advance","fuel","oil","custody","viewAll","review","reports","admin"],
-  "رئيس مجلس الإدارة (مراجعة واعتماد)":["viewAll","review","approve","reports"],
-  "المدير المالي (مراجعة واعتماد)":["viewAll","review","approve","reports"],
-  "صاحب عهدة":["expense","advance","fuel","oil","custody"],
-  "موظف":["expense"]
+  "ADMIN":["expense","advance","fuel","oil","custody","viewAll","review","approve","reports","admin"],
+  "مدير ومراجع":["viewAll","review","approve","reports"],
+  "مدير":["viewAll","approve","reports"],
+  "مراجع":["viewAll","review","reports"],
+  "موظف":HOLDER,
+  "مسئول عهدة":HOLDER
 };
-const OWNER_ROLE="مدير الحسابات (مراجعة)";
+const OWNER_ROLE="ADMIN";
 const ADMIN_ONLY=["viewAll","review","approve","reports","admin"];
 const STATUS={pending:"تحت المراجعة",reviewed:"اتراجعت — مستنية الاعتماد",approved:"معتمد",rejected:"مرفوض"};
 const fmt=n=>(Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -519,7 +521,7 @@ function viewAdd(){
     const ppl=giver?holders().filter(u=>u!==S.uid||S.isOwner):[S.uid];
     f.append(h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"نوع الحركة",sel("f-kind",["استلام عهدة","رد عهدة"],e.kind||"استلام عهدة"))),
       giver&&!S.editing?h("label",{},"صاحب العهدة",h("select",{id:"f-holder",required:true},ppl.map(u=>h("option",{value:u,selected:u===S.uid},personName(u)+(u===S.uid?" (أنت)":"")))),
-        ppl.length<2?h("span",{class:"muted",style:"font-weight:400"},"أصحاب العهد هيظهروا هنا بعد ما يفتحوا رابط البرنامج ويدخلوا بحساب Google، ويتحددلهم دور «صاحب عهدة» من الإدارة."):null):h("span",{}),
+        ppl.length<2?h("span",{class:"muted",style:"font-weight:400"},"أصحاب العهد هيظهروا هنا بعد ما يفتحوا رابط البرنامج ويدخلوا بحساب Google، ويتحددلهم دور «مسئول عهدة» أو «موظف» من الإدارة."):null):h("span",{}),
       h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
         h("label",{},"طريقة الاستلام",sel("f-pay",L.pay.length?L.pay:["نقدي"],e.pay||(L.pay[0]||"نقدي")))),
       h("label",{},"من مين / لمين",h("input",{id:"f-vendor",value:e.vendor||"",placeholder:"مثلاً: م. أسامة، الخزينة، البنك"})));
@@ -1359,7 +1361,7 @@ function acctCard(){ // which chart account each list item posts to
         toast("اترحّل "+n+" قيد"+(errs.size?" — "+[...errs].join(" · "):""));render();}},"رحّل المعتمد القديم ("+unposted.length+")"):null));
 }
 function activateAs(u,name){
-  const x=(S.staff||[]).find(y=>y.name===name); const role=(x&&PRESETS[x.role])?x.role:"صاحب عهدة";
+  const x=(S.staff||[]).find(y=>y.name===name); const role=(x&&PRESETS[x.role])?x.role:"مسئول عهدة";
   const users={...S.roles}; users[u]={role,perms:[...PRESETS[role]],label:name};
   return S.db.doc("config/roles").set({users,updatedAt:new Date().toISOString()});
 }
@@ -1369,7 +1371,7 @@ function activationRequests(){
   return h("div",{class:"card",style:"border-color:var(--gold)"},h("h3",{},"طلبات تفعيل ("+rq.length+")"),
     h("div",{class:"list"},rq.map(m=>{const x=(S.staff||[]).find(y=>y.name===m.claimName);
       return h("div",{class:"item",style:"--c:var(--gold)"},h("div",{class:"ttl"},m.claimName),h("div",{},""),
-        h("div",{class:"meta"},h("span",{},(x&&x.role)||"صاحب عهدة"),x&&x.email?h("span",{dir:"ltr"},x.email):null),
+        h("div",{class:"meta"},h("span",{},(x&&x.role)||"مسئول عهدة"),x&&x.email?h("span",{dir:"ltr"},x.email):null),
         h("div",{class:"acts"},h("button",{class:"btn sm ok",onclick:async()=>{try{await activateAs(m.uid,m.claimName);toast("اتفعّل "+m.claimName);render()}catch(e){toast("الحفظ ما نجحش")}}},"✓ فعّل"),
           confirmBtn("مش هو","امسح الطلب",async()=>{try{await S.db.doc("members/"+safeSeg(m.uid)).set({uid:m.uid,joinedAt:m.joinedAt||new Date().toISOString()});toast("اتمسح الطلب")}catch(e){toast("ما نجحش")}})));})));
 }
@@ -1397,7 +1399,7 @@ function permsBox(k){
 function staffCard(){
   const rows=S.staff, roleOpts=Object.keys(PRESETS), free=freeAccounts();
   const nm=h("input",{id:"st-n",placeholder:"الاسم"}), em=h("input",{id:"st-e",type:"email",dir:"ltr",placeholder:"name@gmail.com"});
-  const rl=h("select",{id:"st-r"},roleOpts.map(k=>h("option",{value:k,selected:k==="صاحب عهدة"},k)));
+  const rl=h("select",{id:"st-r"},roleOpts.map(k=>h("option",{value:k,selected:k==="مسئول عهدة"},k)));
   const add=h("button",{class:"btn sm",type:"button",onclick:async()=>{
     const name=nm.value.trim(),email=em.value.trim().toLowerCase(); if(!name){toast("اكتب الاسم");return;}
     try{await S.db.collection("staff").add({name,email,role:rl.value,order:Date.now()});S.adminDirty=false;toast("اتضاف "+name);render()}catch(e){toast("الحفظ ما نجحش")}}},"+ إضافة");
@@ -1456,7 +1458,7 @@ function userRow(u){
   const needsEditor=[...perms].some(p=>ADMIN_ONLY.includes(p));
   return h("div",{class:"item",style:"--c:var(--gold)"},h("div",{class:"ttl"},personName(u),(S.memberDocs.get(u)||{}).claimName&&!r.role?h("span",{class:"muted",style:"font-size:12px;margin-inline-start:8px"},"(طالب يتفعّل باسم "+S.memberDocs.get(u).claimName+")"):null,
     (S.memberDocs.get(u)||{}).joinedAt?h("div",{class:"muted",style:"font-size:12px;font-weight:600"},"فتح التطبيق أول مرة: "+new Date(S.memberDocs.get(u).joinedAt).toLocaleString("ar-EG",{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})):null),h("div",{},isMe?h("span",{class:"pill p-approved"},"المالك"):null),
-    h("div",{class:"meta",style:"flex-direction:column;align-items:stretch"},pick,nameI,isMe?h("span",{},"المالك: "+OWNER_ROLE+" — بيراجع ويدير، والاعتماد النهائي لرئيس مجلس الإدارة أو المدير المالي."):roleSel,isMe?null:boxes,
+    h("div",{class:"meta",style:"flex-direction:column;align-items:stretch"},pick,nameI,isMe?h("span",{},"المالك: "+OWNER_ROLE+" — كل الصلاحيات."):roleSel,isMe?null:boxes,
       !isMe&&needsEditor?h("span",{style:"color:var(--warn)"},"الاعتماد والتقارير والإدارة بيشتغلوا بس لو إيميل الشخص في قايمة المديرين (⚙️ أدوات ← المديرين)."):null),
     h("div",{class:"acts"},save));
 }
