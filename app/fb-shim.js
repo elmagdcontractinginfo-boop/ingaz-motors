@@ -95,8 +95,22 @@
   async function ownerExtras() {
     if (/tools\.html/.test(location.pathname)) return;
     var t = document.createElement("a"); t.id = "fb-tools-btn"; t.href = "tools.html"; t.textContent = "⚙️ أدوات";
-    t.style.cssText = "position:fixed;left:70px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:50;border-radius:10px;padding:6px 10px;background:#e6ece9;color:#1E4D3A;font:12px system-ui,Tahoma,sans-serif;text-decoration:none;opacity:.85";
-    document.body.appendChild(t);
+    // in the top bar right after the "إنجاز موتورز — التشغيل اليومي" title
+    var title = document.querySelector("header.top .t");
+    if (title) {
+      t.style.cssText = "flex:none;border:1px solid var(--line,#E3E0D6);border-radius:10px;padding:5px 10px;background:var(--green-soft,#E3F1EC);" +
+        "color:var(--green,#0B3D33);font:700 12px Cairo,system-ui,Tahoma,sans-serif;text-decoration:none;white-space:nowrap";
+      // phones: icon only, so the title stays on one line
+      var narrow = function () { var n = window.innerWidth < 560; t.textContent = n ? "⚙️" : "⚙️ أدوات"; t.title = "أدوات"; t.style.padding = n ? "4px 8px" : "5px 10px"; };
+      narrow(); window.addEventListener("resize", narrow);
+      title.style.whiteSpace = "nowrap"; title.style.overflow = "hidden";
+      Array.prototype.forEach.call(title.children, function (c) { c.style.overflow = "hidden"; c.style.textOverflow = "ellipsis"; });
+      var logo = document.querySelector("header.top img"); if (logo && window.innerWidth < 400) logo.style.height = "36px";
+      title.parentNode.insertBefore(t, title.nextSibling);
+    } else {
+      t.style.cssText = "position:fixed;left:70px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:50;border-radius:10px;padding:6px 10px;background:#e6ece9;color:#1E4D3A;font:12px system-ui,Tahoma,sans-serif;text-decoration:none;opacity:.85";
+      document.body.appendChild(t);
+    }
     try {
       var b = await fs.doc("config/backup").get();
       var last = b.exists ? Date.parse(b.data().at) : 0;
