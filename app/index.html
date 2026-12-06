@@ -987,6 +987,9 @@ function stmtSummary(){
   const L=[...S.plines.values()], t=pTotals(L);
   return {av,sd,avVal,avBuy,sale,buy,sp,profit:sale-buy-sp,ex:S.pexc.size,p:t};
 }
+// bank statements (193xxx) and car rental (362400) stay off the home page; they are still under «الكشوفات»
+const HOME_HIDE=new Set(["362400"]);
+const onHome=L=>{const c=String(L.code||"");return !c.startsWith("193")&&!HOME_HIDE.has(c)&&!/بنك|البنك/.test(L.name||"");};
 function dashStatements(){
   const m=stmtSummary();
   const tile=(k,title,big,bigL,lines,c)=>h("button",{class:"stile",style:"--c:"+c,onclick:()=>{S.stmt=k;go("stmt")}},
@@ -998,7 +1001,7 @@ function dashStatements(){
       tile("avail","العربيات المعروضة",m.avVal,"قيمة المعروض بسعر البيع (ج.م)",[m.av.length+" عربية/صنف",m.avBuy?"تكلفة شرائها: "+nf(m.avBuy):null],"var(--green-2)"),
       tile("sold","العربيات المباعة",m.profit,"صافي الربح (ج.م)",[m.sd.length+" عربية","البيع: "+nf(m.sale),"الشراء: "+nf(m.buy)],"var(--gold)"),
       tile("partners","حفارات الشراكة",m.p.due,"صافي المستحق للشركاء (ج.م)",[m.ex+" حفار","التكلفة: "+nf(m.p.cost),"الإيراد: "+nf(m.p.revenue)],"#2F5D8A"),
-      ...ledgerList().map(L=>{const t=ledgerTotals(L.id);return tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")})));
+      ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")})));
 }
 function viewStmt(){
   if(!carPriv()) return [h("p",{class:"empty"},"الكشوفات دي للإدارة بس.")];
