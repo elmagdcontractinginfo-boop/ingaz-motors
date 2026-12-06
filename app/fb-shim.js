@@ -79,17 +79,43 @@
 
   function addSignOut(id) {
     if (document.getElementById("fb-out-btn")) return;
-    var b = document.createElement("button"); b.id = "fb-out-btn"; b.textContent = "خروج"; b.title = id;
-    b.onclick = function () { if (confirm("تسجيل خروج من " + id + "؟")) auth.signOut().then(function () { location.reload(); }); };
-    // in the top bar next to the user's name; pages without that bar keep it in the corner
+    var out = function () { if (confirm("تسجيل خروج من " + id + "؟")) auth.signOut().then(function () { location.reload(); }); };
+    var switchAcc = function () {
+      var p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: "select_account" });
+      auth.signInWithPopup(p).then(function () { location.reload(); }, function (e) {
+        if (e && (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment")) return auth.signInWithRedirect(p);
+        if (e && e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") alert("ما قدرناش نبدّل الحساب: " + e.code);
+      });
+    };
+    var b = document.createElement("button"); b.id = "fb-out-btn"; b.title = id;
     var who = document.querySelector("header.top .who");
-    if (who) {
-      b.style.cssText = "position:static;flex:none;opacity:1;border:1px solid var(--line,#E3E0D6);border-radius:10px;padding:5px 10px;" +
-        "background:var(--surface,#fff);color:var(--green,#0B3D33);font:700 12px Cairo,system-ui,Tahoma,sans-serif;cursor:pointer";
-      var nm = who.querySelector("b"); if (nm) nm.style.maxWidth = "32vw";
-      who.parentNode.insertBefore(b, who.nextSibling);
-    } else document.body.appendChild(b);
+    if (!who) { b.textContent = "خروج"; b.onclick = out; document.body.appendChild(b); return; }
+    // ▾ next to the user's name: a small menu to switch to another Google account or sign out
+    b.textContent = "▾"; b.setAttribute("aria-label", "الحساب"); b.setAttribute("aria-haspopup", "menu");
+    b.style.cssText = "position:static;flex:none;opacity:1;border:1px solid var(--line,#E3E0D6);border-radius:10px;padding:2px 10px;" +
+      "background:var(--green-soft,#E3F1EC);color:var(--green,#0B3D33);font:700 16px system-ui,sans-serif;line-height:1.4;cursor:pointer";
+    var nm = who.querySelector("b"); if (nm) nm.style.maxWidth = "34vw";
+    var menu = document.createElement("div"); menu.setAttribute("role", "menu"); menu.hidden = true;
+    menu.style.cssText = "position:fixed;z-index:70;min-width:200px;background:var(--surface,#fff);border:1px solid var(--line,#E3E0D6);border-radius:12px;" +
+      "box-shadow:0 8px 24px rgba(0,0,0,.14);padding:6px;font-family:Cairo,system-ui,Tahoma,sans-serif;direction:rtl";
+    var item = function (txt, fn) {
+      var x = document.createElement("button"); x.type = "button"; x.setAttribute("role", "menuitem"); x.textContent = txt;
+      x.style.cssText = "display:block;width:100%;text-align:right;border:0;background:none;padding:10px 12px;border-radius:8px;font:700 14px inherit;font-family:inherit;color:var(--green,#0B3D33);cursor:pointer";
+      x.onclick = function () { menu.hidden = true; fn(); }; return x;
+    };
+    var em = document.createElement("div"); em.textContent = id;
+    em.style.cssText = "padding:6px 12px 8px;font-size:12px;color:var(--muted,#66706B);border-bottom:1px solid var(--line,#E3E0D6);margin-bottom:4px;direction:ltr;text-align:right";
+    menu.append(em, item("⇅ الدخول بحساب تاني", switchAcc), item("خروج", out));
+    document.body.appendChild(menu);
+    b.onclick = function (e) {
+      e.stopPropagation();
+      if (!menu.hidden) { menu.hidden = true; return; }
+      var r = b.getBoundingClientRect(); menu.style.top = (r.bottom + 6) + "px"; menu.style.left = Math.max(8, r.left) + "px"; menu.hidden = false;
+    };
+    document.addEventListener("click", function (e) { if (!menu.contains(e.target)) menu.hidden = true; });
+    who.parentNode.insertBefore(b, who.nextSibling);
   }
+
 
   // owner: a tools button, and a daily reminder to back up to Google Drive
   async function ownerExtras() {
