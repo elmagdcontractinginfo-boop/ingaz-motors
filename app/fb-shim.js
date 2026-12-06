@@ -81,7 +81,14 @@
     if (document.getElementById("fb-out-btn")) return;
     var b = document.createElement("button"); b.id = "fb-out-btn"; b.textContent = "خروج"; b.title = id;
     b.onclick = function () { if (confirm("تسجيل خروج من " + id + "؟")) auth.signOut().then(function () { location.reload(); }); };
-    document.body.appendChild(b);
+    // in the top bar next to the user's name; pages without that bar keep it in the corner
+    var who = document.querySelector("header.top .who");
+    if (who) {
+      b.style.cssText = "position:static;flex:none;opacity:1;border:1px solid var(--line,#E3E0D6);border-radius:10px;padding:5px 10px;" +
+        "background:var(--surface,#fff);color:var(--green,#0B3D33);font:700 12px Cairo,system-ui,Tahoma,sans-serif;cursor:pointer";
+      var nm = who.querySelector("b"); if (nm) nm.style.maxWidth = "32vw";
+      who.parentNode.insertBefore(b, who.nextSibling);
+    } else document.body.appendChild(b);
   }
 
   // owner: a tools button, and a daily reminder to back up to Google Drive
