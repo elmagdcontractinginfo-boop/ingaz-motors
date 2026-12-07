@@ -816,26 +816,36 @@ function viewLedgerRep(R){
       h("label",{style:"display:inline-flex;gap:4px;align-items:center"},"سنة:",h("select",{onchange:e=>{const v=e.target.value;if(v)setP(v+"-01-01",v+"-12-31");}},h("option",{value:""},"—"),years.map(v=>h("option",{value:v},v))))));
   if(!acc) return [...head,ctl,h("p",{class:"empty"},"اختار الحساب اللي عايز كشفه.")];
   const match=acc.grp?(c=>c.startsWith(acc.grp)):(c=>c===acc.c);
+  const cur=acc.grp?"":acctCur(acc.n), cn=cur?FXN[cur]:"جنيه"; // currency account → the statement is in that currency only
+  const sg=r=>(+r.a||0)?1:-1, val=r=>cur?(+r.x||0)*sg(r):(fxU(r)?0:(+r.a||0)-(+r.b||0));
   const all=F.rows.filter(r=>match(r.c)&&r.d<=R.to).sort((a,b)=>a.d.localeCompare(b.d));
-  let open=0; const rows=[]; for(const r of all){ const v=(+r.a||0)-(+r.b||0); if(r.d<R.from) open+=v; else rows.push(r); }
-  let run=open, dr=0, cr=0; const L=rows.map(r=>{dr+=+r.a||0;cr+=+r.b||0;run+=(+r.a||0)-(+r.b||0);return {r,run};});
+  let open=0; const rows=[]; for(const r of all){ if(r.d<R.from) open+=val(r); else rows.push(r); }
+  let run=open, dr=0, cr=0; const fxT={}, miss=cur?rows.filter(r=>!r.x).length:0;
+  const L=rows.map(r=>{const v=val(r); if(v>0) dr+=v; else cr-=v; run+=v; if(!cur&&fxU(r)) fxT[r.u]=(fxT[r.u]||0)+r.x*sg(r); return {r,run};});
   const side=v=>Math.abs(v)<0.005?"":v>0?"مدين":"دائن";
+  const amt=(x,dc)=>{const v=val(x.r);return dc>0?(v>0?v:""):(v<0?-v:"");};
   const cols=[{l:"التاريخ",v:x=>x.r.d},...(acc.grp?[{l:"الحساب",v:x=>x.r.c+" "+(finAcct(x.r.c).name||"")}]:[]),{l:"البيان",v:x=>x.r.s||""},{l:"نوع القيد",v:x=>x.r.k||""},
-    {l:"مدين",n:1,v:x=>+x.r.a||""},{l:"دائن",n:1,v:x=>+x.r.b||""},{l:"الرصيد",n:1,sum:false,v:x=>Math.abs(x.run),s:x=>x.run<0?"color:var(--bad)":""},{l:"",v:x=>side(x.run)}];
+    {l:"مدين ("+cn+")",n:1,v:x=>x.r.k===""&&!x.r.c?"":amt(x,1)},{l:"دائن ("+cn+")",n:1,v:x=>x.r.k===""&&!x.r.c?"":amt(x,-1)},
+    ...(!cur&&rows.some(fxU)?[{l:"بالعملة",v:x=>fxU(x.r)?nf(x.r.x)+" "+FXN[x.r.u]+" ("+(sg(x.r)>0?"مدين":"دائن")+")":""}]:[]),
+    {l:"الرصيد ("+cn+")",n:1,sum:false,v:x=>Math.abs(x.run),s:x=>x.run<0?"color:var(--bad)":""},{l:"",v:x=>side(x.run)}];
   const openRow={r:{d:R.from,s:"رصيد أول المدة",k:"",c:""},run:open}, closeRow={r:{d:R.to,s:"رصيد آخر المدة",k:"",c:""},run};
   const full=[openRow,...L], pdfRows=[openRow,...L,closeRow];
   // monthly summary
-  const mon=new Map(); let mrun=open; for(const x of L){const k=x.r.d.slice(0,7);const o=mon.get(k)||{k,open:mrun,dr:0,cr:0};o.dr+=+x.r.a||0;o.cr+=+x.r.b||0;mrun=x.run;o.close=mrun;mon.set(k,o);}
+  const mon=new Map(); let mrun=open; for(const x of L){const k=x.r.d.slice(0,7);const o=mon.get(k)||{k,open:mrun,dr:0,cr:0};const v=val(x.r);if(v>0)o.dr+=v;else o.cr-=v;mrun=x.run;o.close=mrun;mon.set(k,o);}
   const M=[...mon.values()], mcols=[{l:"الشهر",v:o=>o.k},{l:"أول الشهر",n:1,sum:false,v:o=>o.open},{l:"مدين",n:1,v:o=>o.dr},{l:"دائن",n:1,v:o=>o.cr},{l:"آخر الشهر",n:1,sum:false,v:o=>o.close,s:o=>o.close<0?"color:var(--bad)":""}];
+  const fxAll=cur?null:fxTot(all), lSum=cur?curSum(0,cur==="SAR"?run:0,cur==="USD"?run:0):curSum(run,fxAll.SAR,fxAll.USD);
   const nm=(acc.c+" — "+acc.n), fn="كشف-حساب-"+acc.c+"-"+R.from+"_"+R.to, SHOW=500;
   return [...head,ctl,
-    h("div",{class:"kpis"},kpi("رصيد أول المدة ("+(side(open)||"صفر")+")",Math.abs(open),"var(--muted)"),kpi("إجمالي المدين",dr,"var(--green-2)"),kpi("إجمالي الدائن",cr,"var(--gold)"),
-      kpi("رصيد آخر المدة ("+(side(run)||"صفر")+")",Math.abs(run),run<0?"var(--bad)":"var(--green)"),kpi("عدد الحركات",L.length,"#2F5D8A",true)),
+    h("div",{class:"kpis"},kpi("رصيد أول المدة بال"+cn+" ("+(side(open)||"صفر")+")",Math.abs(open),"var(--muted)"),kpi("إجمالي المدين ("+cn+")",dr,"var(--green-2)"),kpi("إجمالي الدائن ("+cn+")",cr,"var(--gold)"),
+      kpi("رصيد آخر المدة بال"+cn+" ("+(side(run)||"صفر")+")",Math.abs(run),run<0?"var(--bad)":"var(--green)"),kpi("عدد الحركات",L.length,"#2F5D8A",true),
+      ...Object.entries(fxT).map(([u,v])=>kpi("حركات بال"+FXN[u]+" في الفترة ("+(v>=0?"مدين":"دائن")+")",Math.abs(v),"#7A4E9C"))),
+    miss?h("div",{class:"notice"},miss+" حركة على الحساب ده مالهاش مبلغ بالعملة في ملف الإدخال (عمود «حساب العملات» فاضي)، فما دخلتش في الرصيد. لازم يتكتب مبلغها بال"+cn+" في الملف."):null,
+    !cur&&Object.keys(fxT).length?h("p",{class:"muted"},"الحركات اللي بالريال أو الدولار ظاهرة بعملتها بس في عمود «بالعملة»، ومش داخلة في رصيد الجنيه."):null,
     M.length>1?h("div",{class:"card"},h("h3",{},"ملخص بالشهر — "+nm),stmtTable(mcols,M,true)):null,
-    h("div",{class:"card"},h("h3",{},"كشف حساب "+nm),h("p",{class:"muted"},"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" · المصدر: ملف الإدخال"+(acc.grp?" · مجموعة: كل الحسابات اللي كودها بيبدأ بـ "+acc.grp:"")+(L.length>SHOW?" · معروض أول "+SHOW+" حركة، والتنزيل فيه الكل":"")),
+    h("div",{class:"card"},h("h3",{},"كشف حساب "+nm),sumBox(lSum),h("p",{class:"muted"},"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" · المصدر: ملف الإدخال"+(acc.grp?" · مجموعة: كل الحسابات اللي كودها بيبدأ بـ "+acc.grp:"")+(L.length>SHOW?" · معروض أول "+SHOW+" حركة، والتنزيل فيه الكل":"")),
       stmtTable(cols,[...full.slice(0,SHOW+1),closeRow],false),
-      h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv(fn,cols,pdfRows)},"تنزيل (Excel)"),
-        (()=>{const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(fn,cols,pdfRows,b,{title:"كشف حساب "+nm,sub:"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" — إنجاز موتورز",noTotals:true})},"تنزيل PDF");return b;})()))];
+      h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv(fn,cols,pdfRows,{summary:lSum})},"تنزيل (Excel)"),
+        (()=>{const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(fn,cols,pdfRows,b,{title:"كشف حساب "+nm,sub:"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" — إنجاز موتورز",noTotals:true,summary:lSum})},"تنزيل PDF");return b;})()))];
 }
 function repSrcSw(R){
   return h("div",{class:"seg",style:"display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"},
@@ -864,7 +874,7 @@ function viewRepGL(R){ // reports straight from the corrected input file (gl/*):
   // detail rows with a filter
   const opts=[["","كل الإيرادات والمصروفات"],["rev","الإيرادات بس"],["exp","المصروفات والتكاليف بس"],...[...new Set(L.map(x=>x.r.c))].sort().map(c=>[c,c+" — "+(finAcct(c).name||"")])];
   const fl=R.glAcct||""; const D=L.filter(x=>!fl||(fl==="rev"?x.rev:fl==="exp"?!x.rev:x.r.c===fl)).sort((a,b)=>b.r.d.localeCompare(a.r.d));
-  const dCols=[{l:"التاريخ",v:x=>x.r.d},{l:"الحساب",v:x=>accName(x)},{l:"البيان",v:x=>x.r.s||""},{l:"العربية",v:x=>x.r.p?(finAcct(x.r.p).name||x.r.p):""},{l:"نوع القيد",v:x=>x.r.k||""},{l:"المبلغ",n:1,v:x=>x.v,s:x=>x.v<0?"color:var(--bad)":""}];
+  const dCols=[{l:"التاريخ",v:x=>x.r.d},{l:"الحساب",v:x=>accName(x)},{l:"البيان",v:x=>x.r.s||""},{l:"العربية",v:x=>x.r.p?(finAcct(x.r.p).name||x.r.p):""},{l:"نوع القيد",v:x=>x.r.k||""},{l:"المبلغ (جنيه)",n:1,v:x=>fxU(x.r)?"":x.v,s:x=>x.v<0?"color:var(--bad)":""},{l:"بالعملة",v:x=>fxU(x.r)?nf(x.r.x)+" "+FXN[x.r.u]:""}];
   const ch=k=>ev=>{R[k]=ev.target.value;render()};
   const SHOW=300;
   return [...head,
@@ -885,7 +895,7 @@ function viewRepGL(R){ // reports straight from the corrected input file (gl/*):
       h("label",{},"اعرض",h("select",{onchange:ch("glAcct")},opts.map(([v,l])=>h("option",{value:v,selected:v===fl},l)))),
       h("p",{class:"muted"},D.length+" حركة — الإجمالي "+fmt(D.reduce((t,x)=>t+x.v,0))+(D.length>SHOW?" · معروض آخر "+SHOW+" بس، والتنزيل فيه الكل":"")),
       stmtTable(dCols,D.slice(0,SHOW),D.length<=SHOW),
-      h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حركات-الإيرادات-والمصروفات",dCols,D)},"تنزيل (Excel)"),pdfBtn("حركات-الإيرادات-والمصروفات",dCols,D)))];
+      (()=>{const f=fxTot(D.map(x=>x.r)),sm=curSum(D.reduce((t,x)=>t+(fxU(x.r)?0:x.v),0),f.SAR,f.USD);return h("div",{},sumBox(sm),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حركات-الإيرادات-والمصروفات",dCols,D,{summary:sm})},"تنزيل (Excel)"),pdfBtn("حركات-الإيرادات-والمصروفات",dCols,D,{summary:sm})));})())];
 }
 function custodyCard(R){
   const opt={from:R.from,to:R.to,onlyApproved:R.onlyApproved};
@@ -946,7 +956,7 @@ function carGL(){
   for(const r of F.rows){ const code=r.p; if(!code) continue;
     const o=m.get(code)||{code,buy:0,exp:0,sale:0,cogs:0,got:0,eq:false,lines:[],all:[]}; o.all.push(r); if(r.c==="161410") o.eq=true; const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
     if(finIsBS(a)){ if(/^1614/.test(r.c)&&!/تكلف[هة] مبيعات/.test(r.k||"")){ if(v>0) o.buy+=v; else o.got-=v; } }
-    else { const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec==="2") o.cogs+=v; else { o.exp+=v; o.lines.push({d:r.d,acct:(a.name||r.c)+" ("+r.c+")",s:r.s||"",v}); } }
+    else { const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec==="2") o.cogs+=v; else { o.exp+=v; o.lines.push({d:r.d,acct:(a.name||r.c)+" ("+r.c+")",s:r.s||"",v,r}); } }
     m.set(code,o); }
   CARGL={rows:F.rows,coa:S.coa.size,m}; return m;
 }
@@ -1123,17 +1133,22 @@ function stmtTable(cols,rows,tot){
     h("tbody",{},rows.map(r=>h("tr",{},cols.map(c=>cell(c,r)))),
       tot?h("tr",{class:"tot"},cols.map((c,i)=>h("td",{class:c.n?"n":""},i===0?"الإجمالي":(c.n&&c.sum!==false?nf(rows.reduce((s,r)=>s+(+c.v(r)||0),0)):"")))):null)));
 }
-async function stmtCsv(name,cols,rows){
+// ملخص الحساب فوق كل كشف (وفي التنزيل كمان): حساب جنيه · حساب ريال · حساب دولار
+const curSum=(eg,sar,usd)=>[{l:"حساب جنيه",v:eg||0,c:"#C9822B"},{l:"حساب ريال (ر.س)",v:sar||0,c:"#2F7A7A"},{l:"حساب دولار ($)",v:usd||0,c:"#2F5D8A"}];
+const sideOf=v=>Math.abs(v)<0.005?"":v>0?"مدين":"دائن";
+const sumBox=S_=>h("div",{class:"kpis",style:"margin:8px 0"},S_.map(x=>kpi(x.l+(sideOf(x.v)?" — "+sideOf(x.v):""),Math.abs(x.v),x.v<0?"var(--bad)":x.c)));
+const fxTot=rows=>{const t={SAR:0,USD:0,AED:0};for(const r of rows){ if(fxU(r)) t[r.u]+=r.x*((+r.a||0)?1:-1); }return t;};
+async function stmtCsv(name,cols,rows,o={}){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const out=[cols.map(c=>c.l),...rows.map(r=>cols.map(c=>{const v=c.v(r);return c.n&&v!==""&&v!=null?(+v||0):v}))];
+  const out=[...(o.summary?[["ملخص الحساب"],...o.summary.map(x=>[x.l,(+x.v||0).toFixed(2),sideOf(x.v)]),[]]:[]),cols.map(c=>c.l),...rows.map(r=>cols.map(c=>{const v=c.v(r);return c.n&&v!==""&&v!=null?(+v||0):v}))];
   try{ await dl.save({filename:name+"-"+today()+".csv",data:"﻿"+out.map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
 }
 /* PDF export: each page is drawn as an image so Arabic text renders exactly as on screen */
 let PDFLIB=null;
 const loadJs=src=>new Promise((res,rej)=>{const x=document.createElement("script");x.src=src;x.onload=res;x.onerror=rej;document.head.appendChild(x);});
 function pdfLibs(){ if(!PDFLIB) PDFLIB=Promise.all([loadJs("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"),loadJs("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js")]).catch(e=>{PDFLIB=null;throw e;}); return PDFLIB; }
-function pdfBtn(name,cols,rows){ const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(name,cols,rows,b)},"تنزيل PDF"); return b; }
+function pdfBtn(name,cols,rows,o){ const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(name,cols,rows,b,o||{})},"تنزيل PDF"); return b; }
 async function stmtPdf(name,cols,rows,btn,o={}){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const old=btn.textContent; btn.disabled=true; btn.textContent="جاري تجهيز الـPDF…";
@@ -1155,6 +1170,8 @@ async function stmtPdf(name,cols,rows,btn,o={}){
           h("div",{},h("div",{style:"font-size:22px;font-weight:800;color:#1E4D3A"},title),sub?h("div",{style:"color:#55635c;margin-top:3px"},sub):null,
             h("div",{style:"margin-top:5px;font-weight:700"},"📅 تاريخ الكشف: "+date)),
           logo?h("img",{src:logo,style:"height:58px"}):null),
+        o.summary&&k===0?h("div",{style:"display:flex;gap:10px;margin-bottom:12px"},o.summary.map(x=>h("div",{style:"flex:1;border:1px solid #c9cfcc;border-top:4px solid "+x.c+";border-radius:8px;padding:8px 12px"},
+          h("div",{style:"color:#55635c;font-size:12px"},x.l+(sideOf(x.v)?" — "+sideOf(x.v):"")),h("div",{style:"font-size:20px;font-weight:800;direction:ltr;text-align:right;color:"+(x.v<0?"#b3261e":x.c)},nf(Math.abs(x.v)))))):null,
         h("table",{style:"width:100%;border-collapse:collapse"},
           h("thead",{},h("tr",{},cols.map(c=>h("th",{style:td+"background:#1E4D3A;color:#fff;font-weight:700;text-align:center;white-space:nowrap"},c.l)))),
           h("tbody",{},pr.map((r,i)=>h("tr",{style:i%2?"background:#f3f6f4":""},cols.map((c,j)=>h("td",{style:td+num(c)+(longCol[j]?"":"white-space:nowrap;")+(c.s?c.s(r):"")},longCol[j]?h("div",{style:"min-width:200px;max-width:320px;white-space:normal;overflow-wrap:anywhere"},String(val(c,r))):String(val(c,r)))))),
@@ -1204,7 +1221,7 @@ function showTiles(){
       tile("avail","العربيات المعروضة",m.avVal,"قيمة المعروض بسعر البيع (ج.م)",[m.av.length+" عربية/صنف",m.avBuy?"تكلفة شرائها: "+nf(m.avBuy):null],"var(--green-2)"),
       tile("sold","العربيات المباعة",m.profit,"صافي الربح (ج.م)",[m.sd.length+" عربية","البيع: "+nf(m.sale),"الشراء: "+nf(m.buy)],"var(--gold)"),
       false&&tile("partners","حفارات الشراكة",m.p.due,"صافي المستحق للشركاء (ج.م)",[m.ex+" حفار","التكلفة: "+nf(m.p.cost),"الإيراد: "+nf(m.p.revenue)],"#2F5D8A"),
-      ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return L.fxMain?tile("L:"+L.id,L.name,t.fx,"الرصيد بال"+(L.currency||"عملة")+" — "+(t.fx>=0?"مدين":"دائن"),[t.n+" حركة","المحصّل: "+nf(t.cr)+" ج.م"],"#7A4E9C"):tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")}));
+      ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return L.fxMain||isFxL(L)?tile("L:"+L.id,L.name,Math.abs(t.fx),"الرصيد بال"+(L.currency||"عملة")+" — "+(t.fx>=0?"مدين":"دائن"),[t.n+" حركة"],"#7A4E9C"):tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")}));
 }
 function dashStatements(){
   const m=stmtSummary(), sum=(a,f)=>a.reduce((s,x)=>s+f(x),0);
@@ -1647,6 +1664,11 @@ const ledgerList=()=>[...S.ledgers.values()].sort((a,b)=>(a.order||0)-(b.order||
 const chunkRows=id=>[...S.lchunks.values()].filter(c=>c.ledger===id).flatMap(c=>(c.rows||[]).map((r,i)=>({...r,ledger:id,id:c.id+"#"+i,chunk:true,order:(n0(c.part)*100000)+i})));
 const lrowsOf=id=>[...chunkRows(id),...[...S.lrows.values()].filter(r=>r.ledger===id).map(r=>({...r,order:1e9+(n0(r.order)%1e9)}))].sort((a,b)=>(a.date||"").localeCompare(b.date||"")||(a.order||0)-(b.order||0));
 const fxSigned=r=>n0(r.fx)*(n0(r.credit)&&!n0(r.debit)?-1:1);
+// قرار م/ أسامة: أي مبلغ بالريال أو الدولار يظهر في الكشوفات بعملته بس، من غير مقابله بالمصري (المصري متخزن للقوائم المالية بس)
+const FXN={SAR:"ريال",USD:"دولار",AED:"درهم"};
+const fxU=r=>r&&r.x&&FXN[r.u]?r.u:"";                       // input-file line carrying a riyal/dollar/dirham amount
+const acctCur=n=>/ريال/.test(n||"")?"SAR":/دولار/.test(n||"")?"USD":/درهم/.test(n||"")?"AED":"";
+const isFxL=L=>!L.fxMixed&&/ريال|دولار|درهم/.test(L.currency||"");
 function ledgerTotals(id){ const rows=lrowsOf(id); const t={n:rows.length,dr:0,cr:0,fx:0}; for(const r of rows){t.dr+=n0(r.debit);t.cr+=n0(r.credit);t.fx+=fxSigned(r);} t.bal=t.dr-t.cr; return t; }
 function planBlock(L){ // contract / installment schedule shown inside a ledger statement
   const p={L,...planStat(L)}, t=today(), P=L.plan;
@@ -1681,13 +1703,19 @@ function docsBlock(L){ // contracts and papers kept on the ledger (admins only)
 function stmtLedger(id){
   const L=S.ledgers.get(id); if(!L) return [h("p",{class:"empty"},"الكشف ده مش موجود.")];
   let run=0,frun=0; const rows=lrowsOf(id).map((r,i)=>{run+=n0(r.debit)-n0(r.credit);frun+=fxSigned(r);return {...r,i:i+1,run,frun};});
-  const t=ledgerTotals(id), cur=L.currency||"", hasFx=rows.some(r=>n0(r.fx)), mixed=!!L.fxMixed;
+  const t=ledgerTotals(id), cur=L.currency||"", hasFx=rows.some(r=>n0(r.fx)), mixed=!!L.fxMixed, fxOnly=isFxL(L);
+  const lSum=fxOnly?curSum(0,/ريال/.test(cur)?t.fx:0,/دولار/.test(cur)?t.fx:0):curSum(t.bal,0,0);
   const cols=[{l:"م",v:r=>r.i},{l:"تاريخ الحركة",v:r=>r.date},{l:"البيان",v:r=>(r.jeNo?"قيد "+r.jeNo+" — ":"")+r.desc},
     ...(hasFx?[{l:"المبلغ"+(cur?" ("+cur+")":""),v:r=>n0(r.fx)?fxSigned(r):"",n:true,s:r=>fxSigned(r)<0?"color:var(--bad)":""},{l:"سعر الصرف",v:r=>n0(r.fx)&&(n0(r.debit)||n0(r.credit))?((n0(r.debit)||n0(r.credit))/n0(r.fx)).toFixed(4):""},...(mixed?[]:[{l:"الرصيد"+(cur?" ("+cur+")":""),v:r=>r.frun,n:true,sum:false}])]:[]),
     {l:"مدين",v:r=>n0(r.debit)||"",n:true},{l:"دائن",v:r=>n0(r.credit)||"",n:true},
     {l:"الرصيد (ج.م)",v:r=>r.run,n:true,sum:false,s:r=>"font-weight:700;"+(r.run<0?"color:var(--bad)":"")},{l:"مركز التكلفة",v:r=>r.cc||L.project||""}];
+  if(fxOnly) cols.splice(0,cols.length,{l:"م",v:r=>r.i},{l:"تاريخ الحركة",v:r=>r.date},{l:"البيان",v:r=>(r.jeNo?"قيد "+r.jeNo+" — ":"")+r.desc},
+    {l:"مدين ("+cur+")",n:true,v:r=>fxSigned(r)>0?n0(r.fx):""},{l:"دائن ("+cur+")",n:true,v:r=>fxSigned(r)<0?n0(r.fx):""},
+    {l:"الرصيد ("+cur+")",n:true,sum:false,v:r=>r.frun,s:r=>"font-weight:700;"+(r.frun<0?"color:var(--bad)":"")},{l:"مركز التكلفة",v:r=>r.cc||L.project||""});
   const info=[["الكود",L.code],["الحساب",L.group],["مركز التكلفة",L.project],["الشركة المنفذة",L.company]].filter(x=>x[1]);
   const out=[stmtHead("كشف حساب "+L.name,info.map(x=>x[0]+": "+x[1]).join(" · ")),
+    sumBox(lSum),
+    fxOnly?h("div",{class:"kpis"},kpi("إجمالي مدين ("+cur+")",rows.reduce((a,r)=>a+(fxSigned(r)>0?n0(r.fx):0),0),"var(--green-2)"),kpi("إجمالي دائن ("+cur+")",rows.reduce((a,r)=>a+(fxSigned(r)<0?n0(r.fx):0),0),"var(--muted)"),kpi("الرصيد بال"+cur+" ("+(t.fx>=0?"مدين":"دائن")+")",Math.abs(t.fx),t.fx<0?"var(--bad)":"var(--gold)"),kpi("عدد الحركات",t.n,"var(--green)",true)):
     h("div",{class:"kpis"},kpi("إجمالي مدين",t.dr,"var(--green-2)"),kpi("إجمالي دائن",t.cr,"var(--muted)"),kpi("الرصيد بالجنيه ("+(t.bal>=0?"مدين":"دائن")+")",Math.abs(t.bal),t.bal<0?"var(--bad)":"var(--gold)"),hasFx&&!mixed?kpi("الرصيد"+(cur?" بال"+cur:" بالعملة"),t.fx,"#7A4E9C"):kpi("عدد الحركات",t.n,"var(--green)",true)),
     L.note?h("p",{class:"muted"},L.note):null,
     L.plan&&L.plan.kind==="rent"?planBlock(L):null, docsBlock(L),
@@ -1696,7 +1724,7 @@ function stmtLedger(id){
       return h("div",{class:"card"},h("h3",{},"ملخص بالشهر"),stmtTable([{l:"الشهر",v:r=>r.k},{l:"حركات",v:r=>r.n,n:true},{l:"مدين",v:r=>r.dr,n:true},{l:"دائن",v:r=>r.cr,n:true},{l:"الرصيد آخر الشهر",v:r=>r.run,n:true,sum:false}],mr,true));})():null,
     h("div",{class:"card"},rows.length?stmtTable(cols,rows,true):h("p",{class:"empty"},"لسه مفيش حركات."),
       h("div",{class:"acts",style:"margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"},
-        rows.length?h("span",{style:"display:contents"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("كشف-"+(L.short||L.name),cols,rows)},"تنزيل الكشف (Excel)"),pdfBtn("كشف-"+(L.short||L.name),cols,rows)):null,
+        rows.length?h("span",{style:"display:contents"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("كشف-"+(L.short||L.name),cols,rows,{summary:lSum})},"تنزيل الكشف (Excel)"),pdfBtn("كشف-"+(L.short||L.name),cols,rows,{summary:lSum})):null,
         can("admin")?h("button",{class:"btn sm gold",onclick:()=>{S.lForm=!S.lForm;render()}},S.lForm?"إلغاء":"+ حركة جديدة على الكشف"):null))];
   if(S.lForm&&can("admin")) out.push(ledgerForm(L));
   if(can("admin")&&rows.some(r=>!r.chunk)) out.push(h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"مسح حركة"),
@@ -1799,7 +1827,7 @@ function viewExc(){
     {l:"الرصيد على مخزن المعدات",n:1,v:o=>o.bal,s:o=>o.bal<-0.5?"color:var(--bad);font-weight:800":"font-weight:800"},{l:"مصروفات عليه",n:1,v:o=>o.exp}];
   const S2=S.excSel&&X.some(o=>o.code===S.excSel)?S.excSel:(X[0]||{}).code, sel=X.find(o=>o.code===S2);
   const L=sel?sel.all.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(r=>({r,a:finAcct(r.c)})):[];
-  const lcols=[{l:"التاريخ",v:x=>x.r.d},{l:"الحساب",v:x=>(x.a.name||x.r.c)+" ("+x.r.c+")"},{l:"البيان",v:x=>x.r.s||""},{l:"مدين",n:1,v:x=>+x.r.a||""},{l:"دائن",n:1,v:x=>+x.r.b||""}];
+  const lcols=[{l:"التاريخ",v:x=>x.r.d},{l:"الحساب",v:x=>(x.a.name||x.r.c)+" ("+x.r.c+")"},{l:"البيان",v:x=>x.r.s||""},{l:"مدين",n:1,v:x=>fxU(x.r)?"":+x.r.a||""},{l:"دائن",n:1,v:x=>fxU(x.r)?"":+x.r.b||""},{l:"بالعملة",v:x=>fxU(x.r)?nf(x.r.x)+" "+FXN[x.r.u]:""}];
   return [sw,head,
     h("div",{class:"kpis"},kpi("عدد الحفارات",X.length,"#8A6A2F",true),kpi("في المخزن",stock.length,"var(--green-2)",true),kpi("مباعة",sold.length,"var(--gold)",true),
       kpi("رصيد مخزن المعدات (161410)",tot(o=>o.bal)+looseBal,"var(--green-2)"),kpi("مصروفات على الحفارات",tot(o=>o.exp),"#C9822B"),
@@ -1811,14 +1839,14 @@ function viewExc(){
     h("div",{class:"card"},h("h3",{},"حركات حفار بالتفصيل"),
       h("label",{},"الحفار",h("select",{onchange:e=>{S.excSel=e.target.value;render();}},X.map(o=>h("option",{value:o.code,selected:o.code===S2},o.code+" – "+o.name)))),
       L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"مفيش حركات على الحفار ده في الملف."),
-      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حركات-"+S2,lcols,L)},"تنزيل (Excel)"),pdfBtn("حركات-"+S2,lcols,L)):null)];
+      L.length?(()=>{const R0=L.map(x=>x.r),f=fxTot(R0),sm=curSum(R0.reduce((t,r)=>t+(fxU(r)?0:(+r.a||0)-(+r.b||0)),0),f.SAR,f.USD);return h("div",{},sumBox(sm),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حركات-"+S2,lcols,L,{summary:sm})},"تنزيل (Excel)"),pdfBtn("حركات-"+S2,lcols,L,{summary:sm})));})():null)];
 }
 /* ---------- المبادرات: cars imported through an initiative (note «مبادرة …») + the initiative accounts in the input file ---------- */
 const iniCars=()=>[...S.cars.values()].filter(c=>/مبادر/.test((c.note||"")+" "+(c.source||""))).sort(byCode);
 function iniAccts(){ const F=S.fin; if(!F||!F.rows){ carGL(); return null; }
   const m=new Map();
   for(const r of F.rows){ const a=finAcct(r.c); if(!/مبادر/.test(a.name||"")) continue;
-    const o=m.get(r.c)||{code:r.c,name:a.name,isIS:!finIsBS(a),dr:0,cr:0,rows:[]}; o.dr+=+r.a||0; o.cr+=+r.b||0; o.rows.push(r); m.set(r.c,o); }
+    const o=m.get(r.c)||{code:r.c,name:a.name,isIS:!finIsBS(a),dr:0,cr:0,sar:0,usd:0,rows:[]}; if(fxU(r)){ const v=r.x*((+r.a||0)?1:-1); if(r.u==="SAR") o.sar+=v; else if(r.u==="USD") o.usd+=v; } else { o.dr+=+r.a||0; o.cr+=+r.b||0; } o.rows.push(r); m.set(r.c,o); }
   return [...m.values()].map(o=>({...o,bal:o.dr-o.cr})).sort((a,b)=>a.code.localeCompare(b.code));
 }
 function iniPeople(){ // one line per initiative owner: from the input file's notes column (gl/ini) + showroom cars whose note says «مبادرة …»
@@ -1830,7 +1858,7 @@ function iniPeople(){ // one line per initiative owner: from the input file's no
     const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
     if(/^1614/.test(r.c)){ if(v>0) o.buy+=v; }
     else if(!finIsBS(a)){ const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec!=="2") o.exp+=v; }
-    else o.acct+=v; }
+    else if(!(r.fx&&FXN[r.cur])) o.acct+=v; } // a riyal/dollar line counts in its currency account only
   for(const c of iniCars()){ const n=String(c.note||"").replace(/^.*?مبادر[ةه]\s*/,"").trim()||c.code; let o=[...P.values()].find(x=>x.codes.has(String(c.code)))||get(n); o.codes.add(String(c.code)); o.car=c; }
   for(const o of P.values()){ if(!o.car) o.car=[...S.cars.values()].find(c=>o.codes.has(String(c.code)))||null;
     const c=o.car; o.carName=c?carTitle(c):[...o.cars][0]||""; o.status=c?(CAR_ST[c.status]||c.status||""):(o.st||(o.sale?"اتباعت":"—"));
@@ -1850,11 +1878,11 @@ function viewIni(){
     {l:"الربح",n:1,v:o=>o.profit,s:o=>o.profit<0?"color:var(--bad);font-weight:800":"font-weight:800"},
     {l:"حساب جنيه",n:1,v:o=>o.acct,s:o=>o.acct<0?"color:var(--bad)":""},{l:"حساب ريال",n:1,v:o=>o.sar,s:o=>o.sar<0?"color:var(--bad)":""},{l:"حساب دولار",n:1,v:o=>o.usd,s:o=>o.usd<0?"color:var(--bad)":""},{l:"سعر الشراء (كشف المعرض)",n:1,v:o=>o.buyK},{l:"سعر البيع (كشف المعرض)",n:1,v:o=>o.saleK}];
   const k=S.iniSel&&P.some(o=>o.k===S.iniSel)?S.iniSel:(P[0]||{}).k, sel=P.find(o=>o.k===k);
-  const L=sel?sel.rows.slice().sort((a,b)=>a.d.localeCompare(b.d)):[];
+  const L=sel?sel.rows.slice().sort((a,b)=>a.d.localeCompare(b.d)):[], iSum=sel?curSum(sel.acct,sel.sar,sel.usd):null;
   const fxv=c=>r=>r.fx&&r.cur===c?r.fx:"";
-  const lcols=[{l:"التاريخ",v:r=>r.d},{l:"الحساب",v:r=>r.c+" "+(finAcct(r.c).name||"")},{l:"البيان",v:r=>r.s||""},{l:"مدين (جنيه)",n:1,v:r=>+r.a||""},{l:"دائن (جنيه)",n:1,v:r=>+r.b||""},{l:"ريال",n:1,v:fxv("SAR")},{l:"دولار",n:1,v:fxv("USD")}];
-  const A=iniAccts(), acols=[{l:"الكود",v:a=>a.code},{l:"الحساب",v:a=>a.name},{l:"حركات",n:1,sum:false,v:a=>a.rows.length},{l:"مدين",n:1,v:a=>a.dr},{l:"دائن",n:1,v:a=>a.cr},
-    {l:"الرصيد",n:1,v:a=>a.bal,s:a=>a.bal<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
+  const lcols=[{l:"التاريخ",v:r=>r.d},{l:"الحساب",v:r=>r.c+" "+(finAcct(r.c).name||"")},{l:"البيان",v:r=>r.s||""},{l:"مدين (جنيه)",n:1,v:r=>r.fx&&FXN[r.cur]?"":+r.a||""},{l:"دائن (جنيه)",n:1,v:r=>r.fx&&FXN[r.cur]?"":+r.b||""},{l:"ريال",n:1,v:fxv("SAR")},{l:"دولار",n:1,v:fxv("USD")}];
+  const A=iniAccts(), acols=[{l:"الكود",v:a=>a.code},{l:"الحساب",v:a=>a.name},{l:"حركات",n:1,sum:false,v:a=>a.rows.length},{l:"مدين (جنيه)",n:1,v:a=>a.dr},{l:"دائن (جنيه)",n:1,v:a=>a.cr},
+    {l:"الرصيد (جنيه)",n:1,v:a=>a.bal,s:a=>a.bal<0?"color:var(--bad);font-weight:800":"font-weight:800"},{l:"ريال",n:1,v:a=>a.sar},{l:"دولار",n:1,v:a=>a.usd}];
   return [sw,head,
     h("div",{class:"kpis"},kpi("عدد المبادرات",P.length,"#2F7A7A",true),kpi("مباعة",sold.length,"var(--gold)",true),kpi("الشراء",tot(P,o=>o.buy),"var(--muted)"),
       kpi("البيع",tot(P,o=>o.sale),"var(--green-2)"),kpi("الربح",tot(P,o=>o.profit),tot(P,o=>o.profit)<0?"var(--bad)":"var(--green)"),kpi("حساب جنيه",tot(P,o=>o.acct),"#C9822B"),kpi("حساب ريال (ر.س)",tot(P,o=>o.sar),"#2F7A7A"),kpi("حساب دولار ($)",tot(P,o=>o.usd),"#2F5D8A")),
@@ -1864,9 +1892,9 @@ function viewIni(){
       stmtTable(cols,P,true),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("المبادرات",cols,P)},"تنزيل (Excel)"),pdfBtn("المبادرات",cols,P))),
     h("div",{class:"card"},h("h3",{},"كشف مبادرة"),
       h("label",{},"صاحب المبادرة",h("select",{onchange:e=>{S.iniSel=e.target.value;render();}},P.map(o=>h("option",{value:o.k,selected:o.k===k},o.name+(o.carName?" — "+o.carName:""))))),
-      sel?h("div",{class:"kpis",style:"margin:8px 0"},kpi("حساب جنيه",sel.acct,"#C9822B"),kpi("حساب ريال (ر.س)",sel.sar,"#2F7A7A"),kpi("حساب دولار ($)",sel.usd,"#2F5D8A")):null,
+      sel?sumBox(iSum):null,
       L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"المبادرة دي مالهاش حركات في الملف (موجودة في المعرض بس)."),
-      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مبادرة-"+sel.name,lcols,L)},"تنزيل (Excel)"),pdfBtn("مبادرة-"+sel.name,lcols,L)):null),
+      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مبادرة-"+sel.name,lcols,L,{summary:iSum})},"تنزيل (Excel)"),pdfBtn("مبادرة-"+sel.name,lcols,L,{summary:iSum,title:"كشف مبادرة "+sel.name+(sel.carName?" — "+sel.carName:""),sub:"المبادرات — إنجاز موتورز",noTotals:true})):null),
     A&&A.length?h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"حسابات المبادرات في الشجرة"),stmtTable(acols,A,true)):null];
 }
 function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sale and the expenses booked on each car
@@ -1881,7 +1909,7 @@ function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sa
   const ocols=[{l:"الكود",v:o=>o.code},{l:"اسم الحساب",v:o=>finAcct(o.code).name||""},{l:"شراء",n:1,v:o=>(o.buy-o.got)||o.cogs},{l:"مصروفات",n:1,v:o=>o.exp},{l:"بيع",n:1,v:o=>o.sale}];
   const S2=S.carGLsel&&rows.some(c=>c.code===S.carGLsel)?S.carGLsel:((rows.find(c=>G(c).lines.length)||{}).code||"");
   const sel=rows.find(c=>c.code===S2), L=sel?G(sel).lines.slice().sort((a,b)=>a.d.localeCompare(b.d)):[];
-  const lcols=[{l:"التاريخ",v:x=>x.d},{l:"الحساب",v:x=>x.acct},{l:"البيان",v:x=>x.s},{l:"المبلغ",n:1,v:x=>x.v}];
+  const lcols=[{l:"التاريخ",v:x=>x.d},{l:"الحساب",v:x=>x.acct},{l:"البيان",v:x=>x.s},{l:"المبلغ (جنيه)",n:1,v:x=>fxU(x.r)?"":x.v},{l:"بالعملة",v:x=>fxU(x.r)?nf(x.r.x)+" "+FXN[x.r.u]:""}];
   const out=[h("div",{class:"card"},h("h3",{},"مقارنة بملف الإدخال"),
       h("p",{class:"muted"},"المصروفات المتسجلة على كل عربية في ملف الإدخال (صيانة، قطع غيار، جمارك، نقل، عمولة…) متربوطة عليها. سعر الشراء في الكشف شامل مصروفاتها، فبيتقارن بالشراء + المصروفات من الملف."+
         " فيه "+nB+" عربية تكلفتها مختلفة، و"+nS+" سعر بيعها مختلف"+(nX?"، و"+nX+" مش موجودة في الملف خالص":"")+"."),
@@ -1889,7 +1917,7 @@ function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sa
     h("div",{class:"card"},h("h3",{},"مصروفات عربية بالتفصيل (من الملف)"),
       h("label",{},"العربية",h("select",{onchange:e=>{S.carGLsel=e.target.value;render();}},rows.filter(c=>G(c).lines.length).map(c=>h("option",{value:c.code,selected:c.code===S2},carLabel(c)+" — "+nf(G(c).exp))))),
       L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"مفيش مصروفات متسجلة على العربية دي في الملف."),
-      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مصروفات-"+S2,lcols,L)},"تنزيل (Excel)"),pdfBtn("مصروفات-"+S2,lcols,L)):null)];
+      L.length?(()=>{const f=fxTot(L.map(x=>x.r)),sm=curSum(L.reduce((t,x)=>t+(fxU(x.r)?0:x.v),0),f.SAR,f.USD);return h("div",{},sumBox(sm),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مصروفات-"+S2,lcols,L,{summary:sm})},"تنزيل (Excel)"),pdfBtn("مصروفات-"+S2,lcols,L,{summary:sm})));})():null)];
   if(orphan.length) out.push(h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"⚠️ "+orphan.length+" عربية في ملف الإدخال مش موجودة في المعرض"),
     h("p",{class:"muted"},"دي حسابات عربيات (1614xx) عليها حركات في الملف، بس مالهاش كارت في المعرض. لازم تتضاف للمعرض عشان مصروفاتها تتربط عليها."),stmtTable(ocols,orphan,true)));
   return h("div",{},...out);
