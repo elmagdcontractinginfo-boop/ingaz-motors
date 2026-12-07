@@ -744,6 +744,7 @@ function viewLog(){
 /* ---------- reports ---------- */
 function viewReports(){
   const R=S.rep;
+  if(carPriv()&&R.src==="ledger") return viewLedgerRep(R);
   if(carPriv()&&R.src!=="app") return viewRepGL(R);
   const srcSw=carPriv()?repSrcSw(R):null;
   const inRange=e=>(e.date||"")>=R.from&&(e.date||"")<=R.to&&statusOf(e)!=="rejected"&&(!R.onlyApproved||statusOf(e)==="approved");
@@ -779,9 +780,66 @@ function viewReports(){
     custodyCard(R),
     h("button",{class:"btn ghost",onclick:()=>exportCsv(arr)},"تنزيل الحركات (CSV يفتح في Excel)")];
 }
+/* ---------- حساب الأستاذ: statement of any account (or a group of accounts) from the input file, for any period ---------- */
+function ledAccts(){ // accounts that have lines in the file, + every group above them
+  const F=S.fin; if(F._la&&F._laK===S.coa.size) return F._la; F._laK=S.coa.size;
+  const used=new Map(); for(const r of F.rows) used.set(r.c,(used.get(r.c)||0)+1);
+  const out=[...used.keys()].map(c=>({c,n:finAcct(c).name||c,cnt:used.get(c)}));
+  for(const a of S.coa.values()) if(/0$/.test(a.code)&&!used.has(a.code)){ const pre=a.code.replace(/0+$/,""); let cnt=0; for(const [c,k] of used) if(c.startsWith(pre)) cnt+=k; if(cnt) out.push({c:a.code,n:a.name+" (مجموعة)",cnt,grp:pre}); }
+  F._la=out.sort((a,b)=>a.c.localeCompare(b.c)); return F._la;
+}
+function viewLedgerRep(R){
+  const F=S.fin, head=[h("h2",{},"التقارير"),repSrcSw(R)];
+  if(!F||F.loading){ finLoad(); return [...head,h("p",{class:"empty"},"جاري تحميل ملف الإدخال…")]; }
+  if(F.err) return [...head,h("p",{class:"empty"},"ما قدرتش أحمّل ملف الإدخال."),h("button",{class:"btn",onclick:()=>{S.fin=null;render();}},"جرّب تاني")];
+  const AL=ledAccts(), code=R.lAcct||"", acc=AL.find(a=>a.c===code);
+  const dl=h("datalist",{id:"led-dl"},AL.map(a=>h("option",{value:a.c+" — "+a.n})));
+  const inp=h("input",{list:"led-dl",placeholder:"اكتب اسم البنك أو الخزنة أو الحساب أو الكود…",value:acc?acc.c+" — "+acc.n:"",style:"width:100%",
+    onchange:e=>{const c=String(e.target.value).trim().split(/\s|—/)[0]; if(AL.some(a=>a.c===c)){R.lAcct=c;render();} else toast("اختار حساب من القايمة");}});
+  const quick=AL.filter(a=>/^(193|194|271)/.test(a.c)&&!a.grp);
+  const ym=today().slice(0,7), y=+today().slice(0,4), lastDay=m=>finDay(m+"-01",new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0)).getUTCDate()-1);
+  const prevM=(()=>{const d=new Date(Date.UTC(+ym.slice(0,4),+ym.slice(5,7)-2,1));return d.toISOString().slice(0,7);})();
+  const setP=(f,t)=>{R.from=f;R.to=t;render();};
+  const years=[...new Set(F.rows.map(r=>r.d.slice(0,4)))].sort().reverse();
+  const ctl=h("div",{class:"card"},
+    h("label",{},"الحساب",inp),dl,
+    quick.length?h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},h("span",{class:"muted",style:"align-self:center"},"البنوك والخزن:"),
+      quick.map(a=>h("button",{class:"btn sm "+(a.c===code?"on":"ghost"),onclick:()=>{R.lAcct=a.c;render();}},a.n.replace(/^\d+\s*-\s*/,"").slice(0,38)))):null,
+    h("div",{class:"row",style:"margin-top:10px"},h("label",{},"من تاريخ",h("input",{type:"date",value:R.from,onchange:e=>{R.from=e.target.value;render();}})),h("label",{},"إلى تاريخ",h("input",{type:"date",value:R.to,onchange:e=>{R.to=e.target.value;render();}}))),
+    h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},
+      h("button",{class:"btn sm ghost",onclick:()=>setP(ym+"-01",today())},"الشهر ده"),
+      h("button",{class:"btn sm ghost",onclick:()=>setP(prevM+"-01",lastDay(prevM))},"الشهر اللي فات"),
+      h("button",{class:"btn sm ghost",onclick:()=>setP(y+"-01-01",today())},"السنة دي"),
+      h("button",{class:"btn sm ghost",onclick:()=>setP((y-1)+"-01-01",(y-1)+"-12-31")},"السنة اللي فاتت"),
+      h("button",{class:"btn sm ghost",onclick:()=>setP("2000-01-01",today())},"من الأول"),
+      h("label",{style:"display:inline-flex;gap:4px;align-items:center"},"شهر:",h("input",{type:"month",value:R.from.slice(0,7),onchange:e=>{const m=e.target.value;if(m)setP(m+"-01",lastDay(m));}})),
+      h("label",{style:"display:inline-flex;gap:4px;align-items:center"},"سنة:",h("select",{onchange:e=>{const v=e.target.value;if(v)setP(v+"-01-01",v+"-12-31");}},h("option",{value:""},"—"),years.map(v=>h("option",{value:v},v))))));
+  if(!acc) return [...head,ctl,h("p",{class:"empty"},"اختار الحساب اللي عايز كشفه.")];
+  const match=acc.grp?(c=>c.startsWith(acc.grp)):(c=>c===acc.c);
+  const all=F.rows.filter(r=>match(r.c)&&r.d<=R.to).sort((a,b)=>a.d.localeCompare(b.d));
+  let open=0; const rows=[]; for(const r of all){ const v=(+r.a||0)-(+r.b||0); if(r.d<R.from) open+=v; else rows.push(r); }
+  let run=open, dr=0, cr=0; const L=rows.map(r=>{dr+=+r.a||0;cr+=+r.b||0;run+=(+r.a||0)-(+r.b||0);return {r,run};});
+  const side=v=>Math.abs(v)<0.005?"":v>0?"مدين":"دائن";
+  const cols=[{l:"التاريخ",v:x=>x.r.d},...(acc.grp?[{l:"الحساب",v:x=>x.r.c+" "+(finAcct(x.r.c).name||"")}]:[]),{l:"البيان",v:x=>x.r.s||""},{l:"نوع القيد",v:x=>x.r.k||""},
+    {l:"مدين",n:1,v:x=>+x.r.a||""},{l:"دائن",n:1,v:x=>+x.r.b||""},{l:"الرصيد",n:1,sum:false,v:x=>Math.abs(x.run),s:x=>x.run<0?"color:var(--bad)":""},{l:"",v:x=>side(x.run)}];
+  const openRow={r:{d:R.from,s:"رصيد أول المدة",k:"",c:""},run:open}, closeRow={r:{d:R.to,s:"رصيد آخر المدة",k:"",c:""},run};
+  const full=[openRow,...L], pdfRows=[openRow,...L,closeRow];
+  // monthly summary
+  const mon=new Map(); let mrun=open; for(const x of L){const k=x.r.d.slice(0,7);const o=mon.get(k)||{k,open:mrun,dr:0,cr:0};o.dr+=+x.r.a||0;o.cr+=+x.r.b||0;mrun=x.run;o.close=mrun;mon.set(k,o);}
+  const M=[...mon.values()], mcols=[{l:"الشهر",v:o=>o.k},{l:"أول الشهر",n:1,sum:false,v:o=>o.open},{l:"مدين",n:1,v:o=>o.dr},{l:"دائن",n:1,v:o=>o.cr},{l:"آخر الشهر",n:1,sum:false,v:o=>o.close,s:o=>o.close<0?"color:var(--bad)":""}];
+  const nm=(acc.c+" — "+acc.n), fn="كشف-حساب-"+acc.c+"-"+R.from+"_"+R.to, SHOW=500;
+  return [...head,ctl,
+    h("div",{class:"kpis"},kpi("رصيد أول المدة ("+(side(open)||"صفر")+")",Math.abs(open),"var(--muted)"),kpi("إجمالي المدين",dr,"var(--green-2)"),kpi("إجمالي الدائن",cr,"var(--gold)"),
+      kpi("رصيد آخر المدة ("+(side(run)||"صفر")+")",Math.abs(run),run<0?"var(--bad)":"var(--green)"),kpi("عدد الحركات",L.length,"#2F5D8A",true)),
+    M.length>1?h("div",{class:"card"},h("h3",{},"ملخص بالشهر — "+nm),stmtTable(mcols,M,true)):null,
+    h("div",{class:"card"},h("h3",{},"كشف حساب "+nm),h("p",{class:"muted"},"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" · المصدر: ملف الإدخال"+(acc.grp?" · مجموعة: كل الحسابات اللي كودها بيبدأ بـ "+acc.grp:"")+(L.length>SHOW?" · معروض أول "+SHOW+" حركة، والتنزيل فيه الكل":"")),
+      stmtTable(cols,[...full.slice(0,SHOW+1),closeRow],false),
+      h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv(fn,cols,pdfRows)},"تنزيل (Excel)"),
+        (()=>{const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(fn,cols,pdfRows,b,{title:"كشف حساب "+nm,sub:"من "+R.from.split("-").reverse().join("/")+" إلى "+R.to.split("-").reverse().join("/")+" — إنجاز موتورز",noTotals:true})},"تنزيل PDF");return b;})()))];
+}
 function repSrcSw(R){
   return h("div",{class:"seg",style:"display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"},
-    [["gl","من ملف الإدخال (الحسابات كلها)"],["app","الحركات المسجلة على البرنامج"]].map(([k,l])=>h("button",{class:"btn sm "+((R.src||"gl")===k?"on":"ghost"),onclick:()=>{R.src=k;render();}},l)));
+    [["gl","ملخص الإيرادات والمصروفات"],["ledger","📒 حساب الأستاذ (كشف حساب)"],["app","الحركات المسجلة على البرنامج"]].map(([k,l])=>h("button",{class:"btn sm "+((R.src||"gl")===k?"on":"ghost"),onclick:()=>{R.src=k;render();}},l)));
 }
 function viewRepGL(R){ // reports straight from the corrected input file (gl/*): expenses and revenues by account, month and car
   const F=S.fin, head=[h("h2",{},"التقارير"),repSrcSw(R)];
