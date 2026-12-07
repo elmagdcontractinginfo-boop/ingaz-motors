@@ -250,6 +250,52 @@ function custodyDelta(e){ // effect of an entry on its holder's cash custody
   if(e.type==="advance") return e.kind==="سلفة"?-a:(e.kind==="سداد نقدي"?a:0);
   return -a;
 }
+/* ---------- custody receipts: what management says it sent vs. what the holder says he got ---------- */
+const RCV_FROM="2026-12-01", RCV_DAYS=5;
+function isRecv(e){return e.type==="custody"&&(e.kind||"استلام عهدة")!=="رد عهدة";}
+function isTransfer(e){return isRecv(e)&&!!e.createdBy&&e.createdBy!==e.uid;} // recorded by management: "we sent it"
+function dayGap(a,b){return Math.abs((new Date(a)-new Date(b))/864e5);}
+function recvOpen(e){return isTransfer(e)?!e.ackAt&&!e.disputeAt:!e.okAt;}
+function recvTwins(e){ // the other side's open record that looks like the same money
+  return [...S.entries.values()].filter(x=>x.id!==e.id&&x.uid===e.uid&&isRecv(x)&&isTransfer(x)!==isTransfer(e)&&recvOpen(x)&&+x.amount===+e.amount&&dayGap(x.date,e.date)<=RCV_DAYS);
+}
+function recvAlerts(){ const A={noAck:[],noSrc:[],dup:[],dispute:[]};
+  for(const e of S.entries.values()){ if(!isRecv(e)||(e.date||"")<RCV_FROM) continue;
+    if(isTransfer(e)){ if(e.disputeAt) A.dispute.push(e); else if(!e.ackAt&&!recvTwins(e).length) A.noAck.push(e); }
+    else if(!e.okAt) (recvTwins(e).length?A.dup:A.noSrc).push(e); }
+  for(const k in A) A[k].sort(byDate); return A; }
+const entryRef=e=>S.db.doc("entries/"+safeSeg(e.uid)+"/items/"+e.id);
+async function recvMark(e,patch,msg){ try{ await entryRef(e).update(patch); toast(msg); }catch(x){ toast("ما اتحفظش — جرّب تاني"); } }
+async function recvMerge(self,tr){ // the holder's record and management's transfer are the same money -> keep one
+  try{ await entryRef(tr).update({ackAt:new Date().toISOString(),ackBy:self.uid,docs:[...(tr.docs||[]),...(self.docs||[])]}); await deleteEntry(self); toast("اتدمجوا — بقوا حركة واحدة"); }
+  catch(x){ toast("الدمج ما نجحش"); } }
+function recvBadge(e){
+  if(!isRecv(e)||(e.date||"")<RCV_FROM) return null;
+  if(isTransfer(e)) return e.disputeAt?h("span",{style:"color:var(--bad);font-weight:700"},"⛔ "+personName(e.uid)+" بيقول ما استلمش"+(e.disputeNote?": "+e.disputeNote:"")):
+    e.ackAt?h("span",{style:"color:var(--green-2);font-weight:700"},"✓ "+personName(e.uid)+" أكّد الاستلام"):h("span",{style:"color:var(--gold);font-weight:700"},"⏳ مستني تأكيد "+personName(e.uid));
+  return e.okAt?h("span",{style:"color:var(--green-2);font-weight:700"},"✓ الإدارة أكّدت إنها بعتته"):h("span",{style:"color:var(--bad);font-weight:700"},"⚠️ مش متسجل من الإدارة");
+}
+function recvRow(e,btns){ return h("div",{class:"item",style:"--c:#2F5D8A"},h("div",{class:"ttl"},personName(e.uid)+" — "+(e.vendor||e.pay||"استلام عهدة")),h("div",{class:"amt"},fmt(e.amount)),
+  h("div",{class:"meta"},h("span",{},e.date||""),e.pay?h("span",{},e.pay):null,e.createdBy&&e.createdBy!==e.uid?h("span",{},"سجّلها: "+personName(e.createdBy)):null,e.note?h("span",{},e.note):null,(e.docs||[]).map(d=>h("span",{class:"doc"},docLink(d)))),
+  btns.length?h("div",{class:"acts"},btns):null); }
+function recvHolderCard(){ // holder: transfers management recorded that he hasn't confirmed yet
+  const n=[...S.entries.values()].filter(e=>e.uid===S.uid&&isTransfer(e)&&!e.ackAt&&!e.disputeAt&&(e.date||"")>=RCV_FROM&&!recvTwins(e).length).sort(byDate); if(!n.length) return null;
+  return h("div",{class:"card",style:"border-inline-start:4px solid var(--gold)"},h("h3",{},"💵 الإدارة سجّلت إنها بعتتلك — أكّد الاستلام"),
+    h("div",{class:"list"},n.map(e=>recvRow(e,[h("button",{class:"btn sm ok",onclick:()=>recvMark(e,{ackAt:new Date().toISOString(),ackBy:S.uid},"اتأكد الاستلام ✓")},"✓ استلمته"),
+      h("button",{class:"btn sm ghost",onclick:()=>{const why=prompt("إيه اللي حصل؟ (مثلاً: ما وصلنيش / وصلني مبلغ مختلف)");if(why!==null)recvMark(e,{disputeAt:new Date().toISOString(),disputeNote:why.trim()},"اتبعت للإدارة");}},"✗ ما استلمتوش")]))));
+}
+function recvAdminCard(){
+  const A=recvAlerts(), tot=A.noAck.length+A.noSrc.length+A.dup.length+A.dispute.length; if(!tot) return null;
+  const old=e=>dayGap(e.date,today())>=3;
+  const sec=(title,arr,btns,color)=>arr.length?[h("h4",{style:"margin:12px 0 4px;color:"+(color||"inherit")},title+" ("+arr.length+")"),h("div",{class:"list"},arr.map(e=>recvRow(e,btns(e))))]:[];
+  const admin=S.canEdit;
+  return h("div",{class:"card",style:"border-inline-start:4px solid var(--bad)"},h("h3",{},"⚠️ مطابقة استلامات العُهد"),
+    h("p",{class:"muted"},"اللي صاحب العهدة سجّل إنه استلمه بيتقارن باللي الإدارة سجّلت إنها بعتته (نفس المبلغ وفي حدود "+RCV_DAYS+" أيام)."),
+    ...sec("مكرر: صاحب العهدة والإدارة سجّلوا نفس المبلغ",A.dup,e=>admin?[h("button",{class:"btn sm gold",onclick:()=>recvMerge(e,recvTwins(e)[0])},"ادمجهم في حركة واحدة")]:[],"var(--bad)"),
+    ...sec("صاحب العهدة استلم ومحدش من الإدارة سجّل إنه بعت",A.noSrc,e=>admin?[h("button",{class:"btn sm ok",onclick:()=>recvMark(e,{okAt:new Date().toISOString(),okBy:S.uid},"اتأكد ✓")},"✓ أيوه اتبعت")]:[]),
+    ...sec("الإدارة بعتت وصاحب العهدة ما أكّدش",A.noAck.filter(old),e=>[]),
+    ...sec("صاحب العهدة بيقول ما استلمش",A.dispute,e=>admin?[h("button",{class:"btn sm ghost",onclick:()=>recvMark(e,{disputeAt:null,disputeNote:null},"اتشال الاعتراض")},"اتحلّت")]:[],"var(--bad)"));
+}
 function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
 
 /* ---------- boot ---------- */
@@ -470,6 +516,8 @@ function viewHome(){
       c.bal<0?h("p",{class:"muted",style:"color:var(--bad)"},"صرفت أكتر من العهدة — الفرق ليك عند الشركة."):null,
       c.pend?h("p",{class:"muted"},"منهم "+fmt(c.pend)+" ج.م لسه مش معتمدين."):null));
   }
+  if(SPEND.some(t=>can(t))){ const c=recvHolderCard(); if(c) out.push(c); }
+  if(can("viewAll")||S.canEdit){ const c=recvAdminCard(); if(c) out.push(c); }
   if(can("viewAll")){
     const hs=holders().map(u=>[u,custodyOf(u)]).filter(([,c])=>c.recv||c.spent||c.ret);
     if(hs.length) out.push(h("div",{class:"card"},h("h3",{},"أرصدة العُهد"),h("div",{class:"tbl"},h("table",{},h("thead",{},h("tr",{},h("th",{},"صاحب العهدة"),h("th",{},"استلم"),h("th",{},"صرف"),h("th",{},"الباقي"))),
@@ -574,6 +622,11 @@ function viewAdd(){
     if(!S.editing&&!docs.length&&(t==="expense"||(t==="custody"&&d.kind!=="رد عهدة"))){toast("لازم ترفق المستند (صورة الإيصال أو الفاتورة) قبل الحفظ");upBtn.focus();return;}
     let owner=S.editing?S.editing.uid:(g("f-holder")||S.uid);
     d.uid=owner; d.createdBy=S.editing?(S.editing.createdBy||owner):S.uid;
+    if(!S.editing&&isRecv(d)){ const tw=recvTwins({...d,id:"_new"})[0];
+      if(tw&&confirm(isTransfer(d)?personName(owner)+" مسجّل إنه استلم "+fmt(tw.amount)+" ج.م يوم "+tw.date+". ده نفس المبلغ؟\n(موافق = يتأكد عنده من غير ما يتسجل مرتين)":"الإدارة مسجّلة إنها بعتتلك "+fmt(tw.amount)+" ج.م يوم "+tw.date+". ده نفس المبلغ؟\n(موافق = يتأكد استلامه من غير ما يتسجل مرتين)")){
+        saveB.disabled=true;
+        await recvMark(tw,isTransfer(d)?{okAt:new Date().toISOString(),okBy:S.uid}:{ackAt:new Date().toISOString(),ackBy:S.uid,docs:[...(tw.docs||[]),...docs]},"اتأكد ✓ — ما اتسجلش مرتين");
+        saveB.disabled=false; f.reset(); dateI.value=today(); render(); return; } }
     saveB.disabled=true; const ok=await saveEntry(d,S.editing&&S.editing.id,owner); saveB.disabled=false;
     if(ok){ if(S.editing){S.editing=null;go("log")} else { f.reset(); dateI.value=today(); render(); } }
   });
@@ -609,7 +662,7 @@ function itemView(e){
     h("div",{class:"ttl"},a),h("div",{class:"amt"},fmt(e.amount)),
     h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),h("span",{},entryLabel(e)),h("span",{},e.date||""),
       b?h("span",{},b):null, e.uid!==S.uid?h("span",{},"العهدة: "+personName(e.uid)):null, e.createdBy&&e.createdBy!==e.uid?h("span",{},"سجّلها: "+personName(e.createdBy)):null,
-      e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
+      recvBadge(e), e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
       (e.docs||[]).map(d=>h("span",{class:"doc"},docLink(d))),
       ap&&ap.note&&st==="rejected"?h("span",{style:"color:var(--bad);font-weight:700"},"سبب الرفض: "+ap.note):null,
       pr.length?h("span",{style:"font-weight:700;color:var(--green-2)"},"📒 قيد "+pr[0].jeNo+(stale?" (محتاج تحديث)":"")):(S.canEdit&&st==="approved"&&!postPlan(e).skip?h("span",{style:"color:var(--bad)"},"⚠️ مش مترحّل"):null)),
