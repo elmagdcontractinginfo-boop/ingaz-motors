@@ -105,7 +105,7 @@
     };
     var em = document.createElement("div"); em.textContent = id;
     em.style.cssText = "padding:6px 12px 8px;font-size:12px;color:var(--muted,#66706B);border-bottom:1px solid var(--line,#E3E0D6);margin-bottom:4px;direction:ltr;text-align:right";
-    menu.append(em, item("⇅ الدخول بحساب تاني", switchAcc), item("خروج", out));
+    menu.append(em, item("📁 فولدر التنزيل", function () { window.injazDL && window.injazDL.pick(); }), item("⇅ الدخول بحساب تاني", switchAcc), item("خروج", out));
     document.body.appendChild(menu);
     b.onclick = function (e) {
       e.stopPropagation();
@@ -196,9 +196,37 @@
     })().catch(function () { if (w) w.close(); alert("المستند ده مش موجود (ممكن يكون لسه ما اتنقلش)."); });
   }, true);
 
+  // فولدر التنزيل (زي BOSTA): على كروم/إيدج في الكمبيوتر، الملفات بتتحفظ في الفولدر اللي اتختار مرة واحدة
+  var DL = {
+    ok: typeof window.showDirectoryPicker === "function",
+    db: function () { return new Promise(function (res, rej) { var r = indexedDB.open("injaz-dl", 1); r.onupgradeneeded = function () { r.result.createObjectStore("kv"); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); },
+    get: async function () { try { var db = await DL.db(); return await new Promise(function (res) { var q = db.transaction("kv").objectStore("kv").get("dir"); q.onsuccess = function () { res(q.result || null); }; q.onerror = function () { res(null); }; }); } catch (e) { return null; } },
+    put: async function (h) { var db = await DL.db(); await new Promise(function (res, rej) { var t = db.transaction("kv", "readwrite"); if (h) t.objectStore("kv").put(h, "dir"); else t.objectStore("kv").delete("dir"); t.oncomplete = res; t.onerror = function () { rej(t.error); }; }); },
+    pick: async function () {
+      if (!DL.ok) { alert("اختيار فولدر التنزيل شغال على كروم أو إيدج في الكمبيوتر بس. على الموبايل الملفات بتنزل في التنزيلات العادية."); return; }
+      try { var h = await window.showDirectoryPicker({ id: "injaz-dl", mode: "readwrite" }); await DL.put(h); alert("تمام — أي كشف هتنزله هيتحفظ في الفولدر: " + h.name); }
+      catch (e) { if (e && e.name !== "AbortError") alert("ما قدرتش أحفظ الفولدر: " + (e.message || e)); }
+    },
+    write: async function (blob, name) { // true = saved in the chosen folder
+      var h = await DL.get(); if (!h) return false;
+      try {
+        var perm = await h.queryPermission({ mode: "readwrite" });
+        if (perm !== "granted") perm = await h.requestPermission({ mode: "readwrite" });
+        if (perm !== "granted") return false;
+        var base = name.replace(/(\.[^.]+)?$/, ""), ext = (name.match(/\.[^.]+$/) || [""])[0], fn = name, i = 1;
+        for (;;) { try { await h.getFileHandle(fn); fn = base + " (" + (i++) + ")" + ext; } catch (e) { break; } }
+        var f = await h.getFileHandle(fn, { create: true }), w = await f.createWritable(); await w.write(blob); await w.close();
+        if (typeof window.toast === "function") window.toast("اتحفظ في " + h.name + ": " + fn);
+        return true;
+      } catch (e) { return false; }
+    }
+  };
+  window.injazDL = DL;
+
   var downloadsApi = {
     save: async function (o) {
       var d = o.data instanceof Blob ? o.data : new Blob([o.data == null ? "" : o.data], { type: /\.csv$/i.test(o.filename || "") ? "text/csv;charset=utf-8" : "text/plain;charset=utf-8" });
+      if (DL.ok && await DL.write(d, o.filename || "file")) return;
       var u = URL.createObjectURL(d), a = document.createElement("a");
       a.href = u; a.download = o.filename || "file"; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
