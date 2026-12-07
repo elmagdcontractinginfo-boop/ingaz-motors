@@ -1824,8 +1824,9 @@ function iniAccts(){ const F=S.fin; if(!F||!F.rows){ carGL(); return null; }
 function iniPeople(){ // one line per initiative owner: from the input file's notes column (gl/ini) + showroom cars whose note says «مبادرة …»
   const F=S.fin; if(!F||!F.rows){ carGL(); return null; }
   const P=new Map(), key=n=>finNorm(n).replace(/^(ا|م|د)?/,"").slice(0,14);
-  const get=(n)=>{ const k=key(n); let o=P.get(k); if(!o){ o={k,name:n,codes:new Set(),cars:new Set(),st:"",rows:[],buy:0,exp:0,sale:0,acct:0}; P.set(k,o);} return o; };
+  const get=(n)=>{ const k=key(n); let o=P.get(k); if(!o){ o={k,name:n,codes:new Set(),cars:new Set(),st:"",rows:[],buy:0,exp:0,sale:0,acct:0,sar:0,usd:0,fxq:[]}; P.set(k,o);} return o; };
   for(const r of (F.ini||[])){ const o=get(r.n); o.rows.push(r); if(r.p) o.codes.add(r.p); if(r.car) o.cars.add(r.car); if(r.st) o.st=r.st;
+    if(r.fx){ if(r.cur==="SAR") o.sar+=r.fx; else if(r.cur==="USD") o.usd+=r.fx; else o.fxq.push(r); }
     const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
     if(/^1614/.test(r.c)){ if(v>0) o.buy+=v; }
     else if(!finIsBS(a)){ const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec!=="2") o.exp+=v; }
@@ -1847,20 +1848,23 @@ function viewIni(){
   const cols=[{l:"صاحب المبادرة",v:o=>o.name},{l:"الكود",v:o=>[...o.codes].sort().join("، ")},{l:"العربية",v:o=>o.carName},{l:"الحالة",v:o=>o.status},
     {l:"الشراء (الملف)",n:1,v:o=>o.buy},{l:"مصروفات ورسوم",n:1,v:o=>o.exp},{l:"البيع (الملف)",n:1,v:o=>o.sale},
     {l:"الربح",n:1,v:o=>o.profit,s:o=>o.profit<0?"color:var(--bad);font-weight:800":"font-weight:800"},
-    {l:"رصيد حساب المبادرة",n:1,v:o=>o.acct,s:o=>o.acct<0?"color:var(--bad)":""},{l:"سعر الشراء (كشف المعرض)",n:1,v:o=>o.buyK},{l:"سعر البيع (كشف المعرض)",n:1,v:o=>o.saleK}];
+    {l:"حساب جنيه",n:1,v:o=>o.acct,s:o=>o.acct<0?"color:var(--bad)":""},{l:"حساب ريال",n:1,v:o=>o.sar,s:o=>o.sar<0?"color:var(--bad)":""},{l:"حساب دولار",n:1,v:o=>o.usd,s:o=>o.usd<0?"color:var(--bad)":""},{l:"سعر الشراء (كشف المعرض)",n:1,v:o=>o.buyK},{l:"سعر البيع (كشف المعرض)",n:1,v:o=>o.saleK}];
   const k=S.iniSel&&P.some(o=>o.k===S.iniSel)?S.iniSel:(P[0]||{}).k, sel=P.find(o=>o.k===k);
   const L=sel?sel.rows.slice().sort((a,b)=>a.d.localeCompare(b.d)):[];
-  const lcols=[{l:"التاريخ",v:r=>r.d},{l:"الحساب",v:r=>r.c+" "+(finAcct(r.c).name||"")},{l:"البيان",v:r=>r.s||""},{l:"مدين",n:1,v:r=>+r.a||""},{l:"دائن",n:1,v:r=>+r.b||""}];
+  const fxv=c=>r=>r.fx&&r.cur===c?r.fx:"";
+  const lcols=[{l:"التاريخ",v:r=>r.d},{l:"الحساب",v:r=>r.c+" "+(finAcct(r.c).name||"")},{l:"البيان",v:r=>r.s||""},{l:"مدين (جنيه)",n:1,v:r=>+r.a||""},{l:"دائن (جنيه)",n:1,v:r=>+r.b||""},{l:"ريال",n:1,v:fxv("SAR")},{l:"دولار",n:1,v:fxv("USD")}];
   const A=iniAccts(), acols=[{l:"الكود",v:a=>a.code},{l:"الحساب",v:a=>a.name},{l:"حركات",n:1,sum:false,v:a=>a.rows.length},{l:"مدين",n:1,v:a=>a.dr},{l:"دائن",n:1,v:a=>a.cr},
     {l:"الرصيد",n:1,v:a=>a.bal,s:a=>a.bal<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
   return [sw,head,
     h("div",{class:"kpis"},kpi("عدد المبادرات",P.length,"#2F7A7A",true),kpi("مباعة",sold.length,"var(--gold)",true),kpi("الشراء",tot(P,o=>o.buy),"var(--muted)"),
-      kpi("البيع",tot(P,o=>o.sale),"var(--green-2)"),kpi("الربح",tot(P,o=>o.profit),tot(P,o=>o.profit)<0?"var(--bad)":"var(--green)"),kpi("أرصدة حسابات المبادرات",tot(P,o=>o.acct),"#C9822B")),
+      kpi("البيع",tot(P,o=>o.sale),"var(--green-2)"),kpi("الربح",tot(P,o=>o.profit),tot(P,o=>o.profit)<0?"var(--bad)":"var(--green)"),kpi("حساب جنيه",tot(P,o=>o.acct),"#C9822B"),kpi("حساب ريال (ر.س)",tot(P,o=>o.sar),"#2F7A7A"),kpi("حساب دولار ($)",tot(P,o=>o.usd),"#2F5D8A")),
     h("div",{class:"card"},h("h3",{},"المبادرات"),
-      h("p",{class:"muted"},"من عمود «ملاحظات» في ملف الإدخال (مبادرة + اسم الشخص)، ومعاها عربيات المعرض اللي في ملاحظاتها «مبادرة». «رصيد حساب المبادرة» = اللي اتدفع أو اتحوّل على حساب المبادرة (زي «مبادرة استيراد سيارات مستردة») ولسه ما اتقفلش. الموجب = لينا، والسالب = علينا."),
+      h("p",{class:"muted"},"من عمود «ملاحظات» في ملف الإدخال (مبادرة + اسم الشخص)، ومعاها عربيات المعرض اللي في ملاحظاتها «مبادرة». لكل مبادرة 3 حسابات. «حساب جنيه» = اللي اتدفع أو اتحوّل بالمصري على حساب المبادرة ولسه ما اتقفلش. «حساب ريال» و«حساب دولار» = المبالغ بالعملة من عمود «حساب العملات» في الملف، والعملة متحددة من البيان. الموجب = مدفوع منّا، والسالب = مستلم."),
+      (()=>{const q=P.flatMap(o=>o.fxq.map(r=>({o,r})));return q.length?h("div",{class:"notice"},"فيه "+q.length+" مبلغ عملة من غير ما البيان يقول عملته إيه، فما اتحسبش: "+q.map(x=>x.o.name+" "+nf(x.r.fx)+" ("+x.r.d+")").join("، ")+"."):null;})(),
       stmtTable(cols,P,true),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("المبادرات",cols,P)},"تنزيل (Excel)"),pdfBtn("المبادرات",cols,P))),
     h("div",{class:"card"},h("h3",{},"كشف مبادرة"),
       h("label",{},"صاحب المبادرة",h("select",{onchange:e=>{S.iniSel=e.target.value;render();}},P.map(o=>h("option",{value:o.k,selected:o.k===k},o.name+(o.carName?" — "+o.carName:""))))),
+      sel?h("div",{class:"kpis",style:"margin:8px 0"},kpi("حساب جنيه",sel.acct,"#C9822B"),kpi("حساب ريال (ر.س)",sel.sar,"#2F7A7A"),kpi("حساب دولار ($)",sel.usd,"#2F5D8A")):null,
       L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"المبادرة دي مالهاش حركات في الملف (موجودة في المعرض بس)."),
       L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مبادرة-"+sel.name,lcols,L)},"تنزيل (Excel)"),pdfBtn("مبادرة-"+sel.name,lcols,L)):null),
     A&&A.length?h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"حسابات المبادرات في الشجرة"),stmtTable(acols,A,true)):null];
