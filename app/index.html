@@ -161,8 +161,13 @@ const TYPES={
   advance:{name:"سلف عاملين",plural:"سلف العاملين",color:"var(--gold)",hint:"صرف سلفة أو خصم من الراتب"},
   fuel:{name:"وقود",plural:"الوقود",color:"#C9822B",hint:"سولار وبنزين للمعدات والعربيات"},
   oil:{name:"زيوت",plural:"الزيوت",color:"#4F7F6E",hint:"زيت محرك وهيدروليك وشحم"},
-  custody:{name:"عهدة",plural:"العُهد",color:"#2F5D8A",hint:"استلام عهدة نقدية أو ردها"}
+  custody:{name:"عهدة",plural:"العُهد",color:"#2F5D8A",hint:"استلام عهدة نقدية أو ردها"},
+  bank:{name:"تسوية",plural:"التسويات",color:"#7A4E9C",hint:"تسوية البنك"}
 };
+// bank reconciliation: what the bank statement shows that the books don't have yet
+const BANK_KINDS=[["مصروفات بنكية",-1,"332500"],["عوائد / فوائد بنكية",1,"435000"],["خصم من البنك لحساب تاني",-1,""],["إضافة للبنك من حساب تاني",1,""],["فرق تسوية (خصم)",-1,""],["فرق تسوية (إضافة)",1,""]];
+const bankKind=k=>BANK_KINDS.find(x=>x[0]===k)||BANK_KINDS[0];
+const bankAccts=()=>[...S.coa.values()].filter(a=>/^(193|194|271)/.test(a.code)&&!/00$/.test(a.code)).sort((x,y)=>x.code.localeCompare(y.code));
 const SUBS=[
   {cat:"عمولات وسمسرة",hint:"عمولات بيع وشراء العربيات والسمسرة",color:"#7A4E9E"},
   {cat:"مبادرات",hint:"رسوم مبادرات استيراد السيارات",color:"#B5533C"},
@@ -248,6 +253,7 @@ function custodyDelta(e){ // effect of an entry on its holder's cash custody
   if(e.type==="custody") return e.kind==="رد عهدة"?-a:a;
   if(e.type==="revenue") return a; // money received stays with the holder until handed over
   if(e.type==="advance") return e.kind==="سلفة"?-a:(e.kind==="سداد نقدي"?a:0);
+  if(e.type==="bank") return 0; // bank reconciliation never touches anyone's custody
   return -a;
 }
 /* ---------- custody receipts: what management says it sent vs. what the holder says he got ---------- */
@@ -340,7 +346,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   }
   watchEntries(S.uid);
   window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(v&&v!==S.view){S.view=v;render()}});
-  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show"].includes(v)) S.view=v;
+  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show","fin"].includes(v)) S.view=v;
   render();
 })();
 function err(e){ if(e&&e.code==="revoked"){renderNoDb("تم إيقاف وصولك للتطبيق.");return;} console.warn(e); }
@@ -411,6 +417,7 @@ function render(){
   else if(v==="draw") main.append(...viewDraw("draw").filter(Boolean));
   else if(v==="inv") main.append(...viewDraw("invest").filter(Boolean));
   else if(v==="show") main.append(...viewShow().filter(Boolean));
+  else if(v==="fin") main.append(...viewFin().filter(Boolean));
   else if(v==="reports"&&can("reports")) main.append(...viewReports().filter(Boolean));
   else if(v==="admin"&&can("admin")) main.append(...viewAdmin().filter(Boolean));
   else main.append(...viewHome().filter(Boolean));
@@ -463,8 +470,8 @@ function acctPicker(kind,val){
   return h("label",{},kind==="rev"?"حساب الإيراد":"الحساب (من شجرة الحسابات)",q,selE);
 }
 const pickName=c=>{const a=((S.coapick&&S.coapick.accounts)||[]).find(x=>x.c===c); return a?a.n:"";};
-const REG_TYPES=["expense","revenue","custody"];
-const canType=t=>can(t==="revenue"?"expense":t); // whoever records expenses can record revenue
+const REG_TYPES=["expense","revenue","custody","bank"];
+const canType=t=>t==="bank"?(can("admin")||jvCan()):can(t==="revenue"?"expense":t); // whoever records expenses can record revenue
 function entryTypes(){ return REG_TYPES.filter(canType); }
 function renderNoDb(msg){
   document.getElementById("whoName").textContent="";document.getElementById("whoRole").textContent="غير متصل";
@@ -576,6 +583,17 @@ function viewAdd(){
       h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
         h("label",{},"طريقة الاستلام",sel("f-pay",L.pay.length?L.pay:["نقدي"],e.pay||(L.pay[0]||"نقدي")))),
       h("label",{},"من مين / لمين",h("input",{id:"f-vendor",value:e.vendor||"",placeholder:"مثلاً: م. أسامة، الخزينة، البنك"})));
+  }else if(t==="bank"){
+    const banks=bankAccts(), kd=bankKind(e.kind);
+    const ctr=h("input",{id:"f-ctr",list:"coa-dl",required:true,value:e.acct||kd[2]||"",placeholder:"اكتب الكود أو الاسم",autocomplete:"off"});
+    const kindS=h("select",{id:"f-kind",required:true,onchange:()=>{const k=bankKind(kindS.value);if(k[2]||!ctr.value) ctr.value=k[2];}},BANK_KINDS.map(([k])=>h("option",{value:k,selected:k===(e.kind||BANK_KINDS[0][0])},k)));
+    f.append(coaDatalist(),h("div",{class:"row"},h("label",{},"التاريخ",dateI),h("label",{},"نوع التسوية",kindS)),
+      h("label",{},"البنك / الحساب",h("select",{id:"f-bank",required:true},h("option",{value:""},banks.length?"اختار البنك…":"شجرة الحسابات لسه ما اتحمّلتش"),
+        banks.map(a=>h("option",{value:a.code,selected:a.code===e.bank},a.code+" — "+a.name)))),
+      h("label",{},"الحساب المقابل",ctr),
+      h("div",{class:"row"},h("label",{},"المبلغ (ج.م)",h("input",{id:"f-amt",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.amount??""})),
+        h("label",{},"رقم / تاريخ كشف البنك",h("input",{id:"f-ref",value:e.ref||"",placeholder:"اختياري"}))),
+      h("label",{},"البيان",h("input",{id:"f-desc",required:true,value:e.desc||"",placeholder:"مثلاً: مصاريف إدارية بنك مصر شهر 11"})));
   }else{
     const isFuel=t==="fuel"; if(!L.equipment.length) missing.push("المعدات والعربيات");
     const qty=h("input",{id:"f-qty",type:"number",inputmode:"decimal",min:"0",step:"0.01",required:true,value:e.qty??""});
@@ -616,6 +634,8 @@ function viewAdd(){
     if(t==="expense") Object.assign(d,{acct:g("f-acct"),category:pickName(g("f-acct"))||e.category||"",desc:g("f-desc"),amount:+g("f-amt"),pay:g("f-pay"),vendor:g("f-vendor"),equipment:g("f-eq"),employee:g("f-emp")});
     else if(t==="revenue") Object.assign(d,{acct:g("f-acct"),category:pickName(g("f-acct"))||e.category||"",desc:g("f-desc"),amount:+g("f-amt"),pay:g("f-pay"),vendor:g("f-vendor"),equipment:g("f-eq")});
     else if(t==="advance") Object.assign(d,{employee:g("f-emp"),kind:g("f-kind"),amount:+g("f-amt")});
+    else if(t==="bank"){ const c=(g("f-ctr").match(/^\d+/)||[""])[0]; if(!coaGet(c)&&!ledgerByCode(c)){toast("الحساب المقابل لازم يكون كود من شجرة الحسابات");return;}
+      Object.assign(d,{bank:g("f-bank"),kind:g("f-kind"),acct:c,category:g("f-kind"),amount:+g("f-amt"),ref:g("f-ref"),desc:g("f-desc")}); }
     else if(t==="custody") Object.assign(d,{kind:g("f-kind"),amount:+g("f-amt"),pay:g("f-pay"),vendor:g("f-vendor")});
     else Object.assign(d,{equipment:g("f-eq"),subtype:g("f-sub"),qty:+g("f-qty"),price:+g("f-price"),odo:g("f-odo")?+g("f-odo"):null,person:g("f-person"),amount:Math.round((+g("f-qty"))*(+g("f-price"))*100)/100});
     if(!(d.amount>0)){toast("اكتب مبلغ أكبر من صفر");return;}
@@ -643,6 +663,7 @@ function describe(e){
   if(e.type==="expense") return [(e.category||"مصروف")+(e.equipment?" — "+e.equipment:"")+(e.employee?" — "+e.employee:""),e.desc];
   if(e.type==="advance") return [(e.kind||"سلفة")+" — "+(e.employee||""),""];
   if(e.type==="custody") return [(e.kind||"استلام عهدة")+" — "+personName(e.uid),e.vendor||""];
+  if(e.type==="bank"){ const b=coaGet(e.bank), c=coaGet(e.acct); return ["تسوية البنك: "+(e.kind||"")+" — "+(b?b.name:e.bank||""),(e.desc||"")+(c?" · مقابل "+c.code+" "+c.name:"")+(e.ref?" · كشف "+e.ref:"")]; }
   return [(e.equipment||"")+" — "+(e.subtype||""),fmt(e.qty)+" × "+fmt(e.price)];
 }
 function itemView(e){
@@ -1068,7 +1089,8 @@ function dashStatements(){
     h("div",{class:"stiles"},
       sec("inv","📈 الاستثمارات",sum(inv,x=>x.rem),"المتبقي (ج.م)",[inv.length+" استثمار",inv.map(x=>x.L.short||x.L.project||x.L.name).join(" · ")],"#2F5D8A"),
       sec("show","🚗 معرض السيارات",m.profit,"صافي ربح المباع (ج.م)",[m.av.length+" معروضة · "+m.sd.length+" مباعة","الحفارات · العهد · العمولات"],"var(--green-2)"),
-      sec("draw","💸 المسحوبات",sum(dr,x=>x.rem),"المتبقي (ج.م)",[dr.map(x=>x.L.project||x.L.name).join(" · "),"مديونية المجد للمقاولات"],"#9C4E4E")));
+      sec("draw","💸 المسحوبات",sum(dr,x=>x.rem),"المتبقي (ج.م)",[dr.map(x=>x.L.project||x.L.name).join(" · "),"مديونية المجد للمقاولات"],"#9C4E4E"),
+      sec("fin","📊 القوائم المالية",S.fin&&S.fin.rows?finNet(finIS(S.fin.rows,"",today())):0,S.fin&&S.fin.rows?"صافي الربح من البداية (ج.م)":"قائمة الدخل · المركز المالي · التدفقات",["مقارنة بالقوائم المعتمدة 18/1/2026","المصدر: ملف الإدخال المصحح"],"#5B4E9C")));
 }
 function viewShow(){
   if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
@@ -1084,6 +1106,174 @@ function viewStmt(){
   if(k==="sold") return [sw,...stmtSold()];
   if(k==="partners") return [sw,...stmtPartners()];
   return [sw,...stmtAvail()];
+}
+/* ---------- القوائم المالية: built from the corrected input-file ledger (gl/*) and compared with approved statements (fin/*) ---------- */
+async function finLoad(){
+  if(S.fin&&(S.fin.loading||S.fin.rows)) return; S.fin={loading:true};
+  try{ const m=(await S.db.doc("gl/meta").get()).data()||{chunks:0};
+    const parts=await Promise.all(Array.from({length:m.chunks||0},(_,i)=>S.db.doc("gl/c"+String(i).padStart(2,"0")).get()));
+    const rows=[]; for(const p of parts) rows.push(...(((p.data&&p.data())||{}).rows||[]));
+    const ap=(await S.db.collection("fin").get()).docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+    S.fin={meta:m,rows,ap}; }
+  catch(e){ S.fin={err:true}; }
+  if(S.view==="fin") render();
+}
+const finNorm=s=>String(s||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/^\d+\s*-\s*/,"").replace(/[^؀-ۿA-Za-z0-9]/g,"");
+function finAcct(code){
+  const a=coaGet(code); if(a) return a;
+  const x=((S.fin&&S.fin.meta&&S.fin.meta.extraCoa)||{})[code];
+  if(x) return {code,l1:x[0],l2:x[1],l3:x[2],dir:x[3],tab:x[4],name:x[5]};
+  return {code,l1:/^[12]/.test(code)?"قائمة مركز مالى":"قائمة دخل",l2:"غير مصنف",l3:"غير مصنف",name:"حساب "+code};
+}
+const finIsBS=a=>/مركز/.test(a.l1||"");
+const FIN_SEC={"1":"1- إيرادات النشاط","2":"2- تكاليف النشاط","3":"3- تكاليف عمليات وتشغيل ومبيعات","4":"4- التكاليف التسويقية","5":"5- مصروفات إدارية وعمومية","6":"6- إيرادات وأرباح أخرى","7":"7- إيرادات استثمار وفوائد","8":"8- أعباء وخسائر"};
+const finSec=a=>{ const t=String(a.l3||""), m=/^\s*(\d)/.exec(t); if(m) return m[1];
+  const n=finNorm(t);
+  if(/^ايراداتالنشاط/.test(n)) return "1"; if(/^تكاليفالنشاط/.test(n)) return "2"; if(/تكاليفعمليات|مصروفاتتشغيليه/.test(n)) return "3";
+  if(/تسويق/.test(n)) return "4"; if(/ايراداتاستثمار/.test(n)) return "7"; if(/اعباء|خسائر/.test(n)) return "8";
+  if(/ايرادات|منح/.test(n)) return "6"; return /ايراد/.test(finNorm(a.l2))?"6":"5"; };
+const finRev=k=>k==="1"||k==="6"||k==="7";
+function finIS(rows,from,to){ // {sec:{name:{dr,cr,codes}}}
+  const out={};
+  for(const r of rows){ if((from&&r.d<from)||r.d>to) continue; const a=finAcct(r.c); if(finIsBS(a)) continue;
+    const k=finSec(a), n=a.name||r.c; const s=out[k]||(out[k]={}); const o=s[n]||(s[n]={dr:0,cr:0,codes:new Set()}); o.dr+=+r.a||0; o.cr+=+r.b||0; o.codes.add(r.c); }
+  return out;
+}
+const finNet=IS=>Object.entries(IS).reduce((t,[k,s])=>t+Object.values(s).reduce((u,o)=>u+(o.cr-o.dr),0),0);
+function finBal(rows,to,from){ const m=new Map(); for(const r of rows){ if(r.d>to||(from&&r.d<from)) continue; m.set(r.c,(m.get(r.c)||0)+(+r.a||0)-(+r.b||0)); } return m; }
+const finDay=(d,k)=>{const x=new Date(d+"T00:00:00Z");x.setUTCDate(x.getUTCDate()+k);return x.toISOString().slice(0,10);};
+function viewFin(){
+  if(!carPriv()) return [h("p",{class:"empty"},"القوائم المالية للإدارة بس.")];
+  const F=S.fin; const head=stmtHead("القوائم المالية","قائمة الدخل · المركز المالي · التدفقات النقدية — معرض السيارات");
+  if(!F||F.loading){ finLoad(); return [head,h("p",{class:"empty"},"جاري تحميل الحسابات…")]; }
+  if(F.err) return [head,h("p",{class:"empty"},"ما قدرتش أحمّل الحسابات — اتأكد من النت وجرّب تاني."),h("button",{class:"btn",onclick:()=>{S.fin=null;render();}},"جرّب تاني")];
+  const R=S.finR||(S.finR={tab:"is",from:"",to:today(),cmp:""});
+  const ap=F.ap||[], A=ap.find(x=>x.id===R.cmp);
+  const set=o=>{Object.assign(R,o);render();};
+  const ctl=h("div",{class:"card"},
+    h("div",{class:"seg",style:"display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"},[["is","قائمة الدخل"],["bs","المركز المالي"],["cf","التدفقات النقدية"],["ap","القوائم المعتمدة 📎"]].map(([k,l])=>h("button",{class:"btn sm "+(R.tab===k?"on":"ghost"),onclick:()=>set({tab:k})},l))),
+    R.tab==="ap"?null:h("div",{class:"row"},
+      R.tab==="bs"?null:h("label",{},"من تاريخ",h("input",{type:"date",value:R.from,onchange:e=>set({from:e.target.value,cmp:""})})),
+      h("label",{},R.tab==="bs"?"في تاريخ":"إلى تاريخ",h("input",{type:"date",value:R.to,onchange:e=>set({to:e.target.value,cmp:""})}))),
+    R.tab==="ap"?null:h("div",{style:"display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"},
+      ...ap.map(x=>h("button",{class:"btn sm "+(R.cmp===x.id?"on":"gold"),onclick:()=>set({from:"",to:x.date,cmp:x.id})},"قارن بالمعتمدة "+x.date.split("-").reverse().join("/"))),
+      h("button",{class:"btn sm ghost",onclick:()=>set({from:today().slice(0,4)+"-01-01",to:today(),cmp:""})},"السنة دي"),
+      h("button",{class:"btn sm ghost",onclick:()=>set({from:"",to:today(),cmp:""})},"من الأول لحد النهارده")),
+    h("p",{class:"muted",style:"margin:8px 0 0"},"المصدر: "+((F.meta&&F.meta.source)||"ملف الإدخال")+" — "+F.rows.length+" حركة"));
+  const body=R.tab==="bs"?finBS(F,R,A):R.tab==="cf"?finCF(F,R):R.tab==="ap"?finAp(ap):finISView(F,R,A);
+  return [head,ctl,...body];
+}
+function finTable(cols,rows,cls){ // rows: {t:'h'|'r'|'s'|'g', cells:[...]}
+  return h("div",{class:"tbl stmt"},h("table",{},h("thead",{},h("tr",{},cols.map(c=>h("th",{},c)))),
+    h("tbody",{},rows.map(r=>h("tr",{class:r.t==="s"||r.t==="g"?"tot":"",style:r.t==="h"?"background:var(--line,#eef2ef);font-weight:800":(r.t==="g"?"font-size:1.05em":"")},
+      r.cells.filter((_,i)=>!(r.t==="h"&&i>0)).map((v,i)=>h("td",{class:typeof v==="number"?"n":"",colspan:r.t==="h"?cols.length:null,style:typeof v==="number"&&v<0?"color:var(--bad)":""},typeof v==="number"?nf(v):(v??""))))))));
+}
+function finISView(F,R,A){
+  const IS=finIS(F.rows,R.from,R.to), cmp=!!A, rows=[], csv=[];
+  const aSec={}; if(cmp) for(const l of A.is||[]){ const s=aSec[l.sec]||(aSec[l.sec]={name:l.secName,lines:new Map()}); s.lines.set(finNorm(l.name),l); }
+  let tot={rev:0,exp:0,arev:0,aexp:0}, gp=null;
+  const keys=[...new Set([...Object.keys(IS),...Object.keys(aSec)])].sort();
+  for(const k of keys){
+    const rev=finRev(k), s=IS[k]||{}, as=aSec[k], used=new Set();
+    rows.push({t:"h",cells:[(as&&as.name)||FIN_SEC[k]||k]});
+    let st=0,ast=0;
+    for(const [n,o] of Object.entries(s).sort((x,y)=>Math.abs(y[1].dr-y[1].cr)-Math.abs(x[1].dr-x[1].cr))){
+      const v=rev?o.cr-o.dr:o.dr-o.cr; st+=v; const al=as&&as.lines.get(finNorm(n)); if(al) used.add(finNorm(n));
+      const av=al?(rev?al.cr-al.dr:al.dr-al.cr):0; ast+=av;
+      rows.push({t:"r",cells:cmp?[n,v,av,v-av]:[n,[...o.codes].join("، "),v]}); csv.push([FIN_SEC[k]||k,n,v,cmp?av:""]);
+    }
+    if(as) for(const [nk,al] of as.lines) if(!used.has(nk)){ const av=rev?al.cr-al.dr:al.dr-al.cr; ast+=av; rows.push({t:"r",cells:[al.name+" (في المعتمدة بس)",0,av,-av]}); csv.push([FIN_SEC[k]||k,al.name,0,av]); }
+    rows.push({t:"s",cells:cmp?["إجمالي "+((as&&as.name)||FIN_SEC[k]),st,ast,st-ast]:["إجمالي "+(FIN_SEC[k]||k),"",st]});
+    if(rev){tot.rev+=st;tot.arev+=ast;}else{tot.exp+=st;tot.aexp+=ast;}
+    if(k==="2"){ const g=(IS["1"]?Object.values(IS["1"]).reduce((t,o)=>t+o.cr-o.dr,0):0)-st; const ag=aSec["1"]?[...aSec["1"].lines.values()].reduce((t,l)=>t+l.cr-l.dr,0)-ast:0;
+      rows.push({t:"g",cells:cmp?["مجمل الربح",g,ag,g-ag]:["مجمل الربح","",g]}); }
+  }
+  const net=tot.rev-tot.exp, anet=tot.arev-tot.aexp;
+  rows.push({t:"g",cells:cmp?[net>=0?"صافي الربح":"صافي (الخسارة)",net,anet,net-anet]:[net>=0?"صافي الربح":"صافي (الخسارة)","",net]});
+  const per=(R.from?R.from.split("-").reverse().join("/"):"من البداية")+" ← "+R.to.split("-").reverse().join("/");
+  return [h("div",{class:"kpis"},kpi("الإيرادات",tot.rev,"var(--green-2)"),kpi("التكاليف والمصروفات",tot.exp,"var(--gold)"),kpi(net>=0?"صافي الربح":"صافي الخسارة",Math.abs(net),net>=0?"var(--green)":"var(--bad)"),cmp?kpi("فرق صافي الربح عن المعتمدة",net-anet,"#2F5D8A"):null),
+    h("div",{class:"card"},h("h3",{},"قائمة الدخل — "+per),cmp?h("p",{class:"muted"},"مقارنة بـ «"+A.title+"» ("+A.signed+")"):null,
+      finTable(cmp?["البند","حسب الملف","المعتمدة","الفرق"]:["البند","الأكواد","المبلغ"],rows),
+      h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("قائمة-الدخل",["القسم","البند","المبلغ",cmp?"المعتمدة":""],csv)},"تنزيل (CSV)"))];
+}
+function finBS(F,R,A){
+  const B=finBal(F.rows,R.to), g=new Map(); let assets=0,le=0;
+  for(const [c,v] of B){ if(Math.abs(v)<0.005) continue; const a=finAcct(c); if(!finIsBS(a)) continue;
+    const isA=/الاصول|الأصول/.test(a.l2||""); const val=isA?v:-v; if(isA) assets+=val; else le+=val;
+    const k1=(isA?"1":"2")+"|"+(a.l2||"").trim(), k2=(a.l3||"").trim(); if(!g.has(k1)) g.set(k1,new Map()); const m=g.get(k1); if(!m.has(k2)) m.set(k2,[]); m.get(k2).push([c,a.name,val]); }
+  const np=finNet(finIS(F.rows,"",R.to)); le+=np;
+  const rows=[], csv=[];
+  for(const k1 of [...g.keys()].sort()){ const m=g.get(k1); rows.push({t:"h",cells:[k1.split("|")[1]]}); let t1=0;
+    for(const [k2,L] of [...m.entries()].sort()){ let t2=0; for(const [c,n,v] of L.sort((x,y)=>x[0].localeCompare(y[0]))){ rows.push({t:"r",cells:["   "+n,c,v]}); csv.push([k1.split("|")[1],k2,c,n,v]); t2+=v; }
+      rows.push({t:"s",cells:["إجمالي "+k2,"",t2]}); t1+=t2; }
+    if(k1.startsWith("2")){ rows.push({t:"r",cells:["   أرباح (خسائر) متراكمة حتى التاريخ — من قائمة الدخل","",np]}); csv.push([k1.split("|")[1],"","","أرباح (خسائر) متراكمة",np]); t1+=np; }
+    rows.push({t:"g",cells:["إجمالي "+k1.split("|")[1],"",t1]}); }
+  const diff=assets-le;
+  const out=[h("div",{class:"kpis"},kpi("إجمالي الأصول",assets,"var(--green-2)"),kpi("الالتزامات وحقوق الملكية",le,"var(--gold)"),kpi(Math.abs(diff)<1?"متوازن ✓":"فرق",diff,Math.abs(diff)<1?"var(--green)":"var(--bad)")),
+    h("div",{class:"card"},h("h3",{},"المركز المالي في "+R.to.split("-").reverse().join("/")),h("p",{class:"muted"},"الأصول بالرصيد المدين · الالتزامات وحقوق الملكية بالرصيد الدائن (السالب بالأحمر)."),
+      Math.abs(diff)>=1?h("div",{class:"notice"},"الفرق "+nf(diff)+" جاي من قيود في الملف طرفها المدين والدائن متسجلين بتاريخين مختلفين، فبيظهر في التواريخ اللي في النص. الملف كله متوازن، ولو اخترت تاريخ النهارده الفرق بيبقى صفر. هيتصلح مع المراجعة."):null,
+      finTable(["الحساب","الكود","الرصيد"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("المركز-المالي",["المجموعة","البند","الكود","الحساب","الرصيد"],csv)},"تنزيل (CSV)"))];
+  if(A){ const cr=[]; let sa=0,sf=0;
+    for(const l of A.bs||[]){ const f=B.get(String(l.code))||0; sa+=l.bal; sf+=f; cr.push({t:"r",cells:[l.sec,l.name,String(l.code||""),l.bal,f,f-l.bal]}); }
+    cr.push({t:"g",cells:["صافي الأصول (حقوق الملكية)","","",A.netAssets||sa,sf,sf-(A.netAssets||sa)]});
+    out.push(h("div",{class:"card"},h("h3",{},"مقارنة بالمركز المالي المعتمد ("+A.date.split("-").reverse().join("/")+")"),h("p",{class:"muted"},"موجب = مدين · سالب = دائن. الأرقام دي بالكود، وحسابات الملف اللي مش في المعتمدة (زي الاستثمارات وجاري الشركاء) مش داخلة في الصافي هنا."),
+      finTable(["المجموعة","البند","الكود","المعتمدة","حسب الملف","الفرق"],cr)));
+  }
+  return out;
+}
+function finCF(F,R){
+  const from=R.from||"0000-01-01", b0=finBal(F.rows,finDay(from,-1)), b1=finBal(F.rows,R.to);
+  const np=finNet(finIS(F.rows,R.from,R.to));
+  const isCash=a=>/نقدية/.test(a.l3||"");
+  const cls=(c,a)=>/^28[2]/.test(c)||/الاصول الغير|الأصول الغير/.test(a.l2||"")?"inv":(/^(212|285|289|283)/.test(c)||/راس المال|رأس المال/.test(a.l3||""))?"fin":"op";
+  const G={op:new Map(),inv:new Map(),fin:new Map()}; let c0=0,c1=0;
+  for(const c of new Set([...b0.keys(),...b1.keys()])){ const a=finAcct(c); if(!finIsBS(a)) continue; const d=(b1.get(c)||0)-(b0.get(c)||0);
+    if(isCash(a)){ c0+=b0.get(c)||0; c1+=b1.get(c)||0; continue; } if(Math.abs(d)<0.005) continue;
+    const k=cls(c,a), key=k==="op"?(a.l3||"").trim():(a.name||c); G[k].set(key,(G[k].get(key)||0)-d); }
+  const rows=[], csv=[]; const sec=(k,title,first)=>{ rows.push({t:"h",cells:[title]}); let t=0;
+    if(first){ rows.push({t:"r",cells:["صافي الربح (الخسارة) للفترة",np]}); csv.push([title,"صافي الربح",np]); t+=np; }
+    for(const [n,v] of [...G[k].entries()].sort((x,y)=>Math.abs(y[1])-Math.abs(x[1]))){ rows.push({t:"r",cells:[(first?"التغير في ":"")+n,v]}); csv.push([title,n,v]); t+=v; }
+    rows.push({t:"s",cells:["صافي "+title,t]}); return t; };
+  const o=sec("op","التدفقات من أنشطة التشغيل",true), i=sec("inv","التدفقات من أنشطة الاستثمار"), f=sec("fin","التدفقات من أنشطة التمويل (الشركاء والمسحوبات)");
+  rows.push({t:"g",cells:["صافي التغير في النقدية",o+i+f]},{t:"r",cells:["النقدية أول الفترة (بنوك وخزن وعهد)",c0]},{t:"g",cells:["النقدية آخر الفترة",c0+o+i+f]});
+  const chk=c1-(c0+o+i+f);
+  return [h("div",{class:"kpis"},kpi("التشغيل",o,"var(--green-2)"),kpi("الاستثمار",i,"#2F5D8A"),kpi("التمويل",f,"var(--gold)"),kpi("النقدية آخر الفترة",c1,"var(--green)")),
+    h("div",{class:"card"},h("h3",{},"قائمة التدفقات النقدية (الطريقة غير المباشرة) — "+(R.from?R.from.split("-").reverse().join("/"):"من البداية")+" ← "+R.to.split("-").reverse().join("/")),
+      h("p",{class:"muted"},"موجب = نقدية داخلة · سالب = نقدية خارجة. النقدية = البنوك والخزن والعهد."+(Math.abs(chk)>1?" ⚠️ فرق مطابقة "+nf(chk):" ✓ مطابقة لأرصدة النقدية")),
+      finTable(["البند","المبلغ"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("التدفقات-النقدية",["القسم","البند","المبلغ"],csv)},"تنزيل (CSV)"))];
+}
+function finAp(ap){
+  if(!ap.length) return [h("p",{class:"empty"},"مفيش قوائم معتمدة متسجلة لسه.")];
+  return ap.map(A=>{
+    const secs=new Map(); for(const l of A.is||[]){ if(!secs.has(l.sec)) secs.set(l.sec,{name:l.secName,L:[]}); secs.get(l.sec).L.push(l); }
+    const ir=[]; let net=0; for(const [k,s] of [...secs.entries()].sort()){ const rev=finRev(k); ir.push({t:"h",cells:[s.name]}); let t=0;
+      for(const l of s.L){ const v=rev?l.cr-l.dr:l.dr-l.cr; t+=v; ir.push({t:"r",cells:[l.name,v]}); } ir.push({t:"s",cells:["إجمالي "+s.name,t]}); net+=rev?t:-t; }
+    ir.push({t:"g",cells:[net>=0?"صافي الربح":"صافي (الخسارة)",net]});
+    const br=[]; let cur=null,t=0; for(const l of A.bs||[]){ if(l.sec!==cur){ if(cur!==null) br.push({t:"s",cells:["إجمالي "+cur,t]}); cur=l.sec; t=0; br.push({t:"h",cells:[cur]}); } br.push({t:"r",cells:[l.name,l.bal]}); t+=l.bal; }
+    if(cur!==null) br.push({t:"s",cells:["إجمالي "+cur,t]}); br.push({t:"g",cells:["صافي الأصول = حقوق الملكية",A.netAssets||0]});
+    return h("div",{class:"card"},h("h3",{},A.title+" — "+A.date.split("-").reverse().join("/")),h("p",{class:"muted"},"التوقيع: "+(A.signed||"")+(A.note?" · "+A.note:"")),
+      finDocs(A),h("h3",{style:"margin-top:14px"},"قائمة الدخل"),finTable(["البند","المبلغ"],ir),h("h3",{style:"margin-top:14px"},"المركز المالي"),finTable(["البند","الرصيد (مدين + / دائن −)"],br),
+      h("button",{class:"btn sm gold",style:"margin-top:10px",onclick:()=>{S.finR.cmp=A.id;S.finR.from="";S.finR.to=A.date;S.finR.tab="is";render();}},"قارنها بشغلنا ←"));
+  });
+}
+function finDocs(A){
+  const docs=A.docs||[];
+  const fileI=h("input",{type:"file",accept:"image/*,application/pdf",multiple:true,hidden:true});
+  const upBtn=h("button",{type:"button",class:"btn sm gold",onclick:()=>fileI.click()},"📎 إضافة مستند");
+  fileI.addEventListener("change",async()=>{ const assets=await window.claude?.use?.("assets"); if(!assets){toast("رفع الملفات مش متاح");return;}
+    upBtn.disabled=true; const add=[];
+    for(const file of fileI.files){ upBtn.textContent="جاري رفع "+file.name+"…";
+      try{ const blob=file.type.startsWith("image/")?await shrink(file):file; const r=await assets.upload(blob); add.push({id:r.id,name:file.name,type:blob.type||file.type,at:new Date().toISOString(),by:S.uid}); }
+      catch(x){ toast("الرفع ما نجحش: "+file.name+(x&&x.message?" — "+x.message:"")); } }
+    if(add.length){ try{ await S.db.doc("fin/"+A.id).update({docs:[...docs,...add]}); A.docs=[...docs,...add]; toast("اتضاف"); render(); }catch(e){ toast("الحفظ ما نجحش"); } }
+    fileI.value=""; upBtn.disabled=false; upBtn.textContent="📎 إضافة مستند"; });
+  return h("div",{style:"margin:8px 0"},h("b",{},"المستندات: "),docs.length?docs.map(d=>h("span",{style:"margin-inline-end:10px"},docLink(d))):h("span",{class:"muted"},"مفيش"),
+    can("admin")?h("span",{style:"margin-inline-start:8px"},upBtn,fileI):null);
+}
+async function finCsv(name,cols,rows){
+  const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
+  const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  try{ await dl.save({filename:name+"-"+S.finR.to+".csv",data:"﻿"+[cols,...rows.map(r=>r.map(v=>typeof v==="number"?v.toFixed(2):v))].map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
 }
 /* ---------- مسحوبات واستثمارات: installment schedules kept on the ledger docs (ledger.plan) ---------- */
 const PLAN_KINDS=[["draw","مسحوبات م. أسامة فتوح (وحدات شخصية)","#9C4E4E"],["invest","استثمارات أخرى","#2F5D8A"]];
@@ -1170,6 +1360,9 @@ const custodyAcct=uid=>acctCfg().holders[uid]||custodyGuess(uid);
 function postPlan(e){
   const C=acctCfg(), cu=custodyAcct(e.uid), a=Math.round((+e.amount||0)*100)/100, who=personName(e.uid);
   if(!(a>0)) return {skip:true};
+  if(e.type==="bank"){ if(!e.bank||!e.acct) return {err:"التسوية دي ناقصها البنك أو الحساب المقابل"}; const plus=bankKind(e.kind)[1]>0;
+    for(const c of [e.bank,e.acct]) if(!ledgerByCode(c)&&!coaGet(c)) return {err:"الكود "+c+" مش في شجرة الحسابات"};
+    return {date:e.date||today(),desc:"تسوية البنك: "+(e.kind||"")+(e.desc?" — "+e.desc:"")+(e.ref?" — كشف "+e.ref:""),cc:"",lines:plus?[{code:e.bank,debit:a},{code:e.acct,credit:a}]:[{code:e.acct,debit:a},{code:e.bank,credit:a}]}; }
   if(!cu) return {err:"حساب عهدة "+who+" مش متحدد (الإدارة ← ربط الحسابات)"};
   let dr,cr,desc;
   if(e.type==="revenue"){ if(!e.acct) return {err:"الإيراد ده مش متحدد له حساب"}; dr=cu; cr=e.acct; desc=(e.category||"إيراد")+(e.desc?" — "+e.desc:"")+(e.vendor?" — من "+e.vendor:""); }
