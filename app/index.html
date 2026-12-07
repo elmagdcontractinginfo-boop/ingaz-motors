@@ -348,7 +348,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   }
   watchEntries(S.uid);
   window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(v&&v!==S.view){S.view=v;render()}});
-  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show","fin"].includes(v)) S.view=v;
+  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show","fin","exc","ini"].includes(v)) S.view=v;
   render();
 })();
 function err(e){ if(e&&e.code==="revoked"){renderNoDb("تم إيقاف وصولك للتطبيق.");return;} console.warn(e); }
@@ -420,6 +420,8 @@ function render(){
   else if(v==="inv") main.append(...viewDraw("invest").filter(Boolean));
   else if(v==="show") main.append(...viewShow().filter(Boolean));
   else if(v==="fin") main.append(...viewFin().filter(Boolean));
+  else if(v==="exc") main.append(...viewExc().filter(Boolean));
+  else if(v==="ini") main.append(...viewIni().filter(Boolean));
   else if(v==="reports"&&can("reports")) main.append(...viewReports().filter(Boolean));
   else if(v==="admin"&&can("admin")) main.append(...viewAdmin().filter(Boolean));
   else main.append(...viewHome().filter(Boolean));
@@ -883,9 +885,9 @@ function carGL(){
   const F=S.fin; if(!F||!F.rows){ if(carPriv()&&!(F&&(F.loading||F.err))) finLoad(); return null; }
   if(CARGL&&CARGL.rows===F.rows&&CARGL.coa===S.coa.size) return CARGL.m; // the chart can arrive after the file
   const m=new Map();
-  for(const r of F.rows){ const code=r.p||(/^1614\d\d$/.test(r.c)&&r.c!=="161400"?r.c:""); if(!code) continue;
-    const o=m.get(code)||{code,buy:0,exp:0,sale:0,cogs:0,lines:[]}; const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
-    if(finIsBS(a)){ if(/^1614/.test(r.c)&&!/تكلف[هة] مبيعات/.test(r.k||"")) o.buy+=v; }
+  for(const r of F.rows){ const code=r.p; if(!code) continue;
+    const o=m.get(code)||{code,buy:0,exp:0,sale:0,cogs:0,got:0,eq:false,lines:[],all:[]}; o.all.push(r); if(r.c==="161410") o.eq=true; const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
+    if(finIsBS(a)){ if(/^1614/.test(r.c)&&!/تكلف[هة] مبيعات/.test(r.k||"")){ if(v>0) o.buy+=v; else o.got-=v; } }
     else { const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec==="2") o.cogs+=v; else { o.exp+=v; o.lines.push({d:r.d,acct:(a.name||r.c)+" ("+r.c+")",s:r.s||"",v}); } }
     m.set(code,o); }
   CARGL={rows:F.rows,coa:S.coa.size,m}; return m;
@@ -893,8 +895,7 @@ function carGL(){
 const carG=c=>{const m=carGL();return (m&&c.code&&m.get(String(c.code)))||null;};
 const carExpF=c=>{const o=carG(c);return o?o.exp:0;};
 function viewCars(){
-  const tabs=carPriv()?h("div",{class:"seg",style:"margin-bottom:12px"},[["cars","عربيات المعرض"],["partners","حفارات الشراكة 🔒"]].map(([k,l])=>h("button",{type:"button",class:"btn sm "+(S.carTab===k?"on":"ghost"),onclick:()=>{S.carTab=k;S.carEdit=null;S.pForm=null;render()}},l))):null;
-  if(carPriv()&&S.carTab==="partners") return [tabs,...viewPartners()];
+  const tabs=carPriv()?h("div",{class:"seg",style:"margin-bottom:12px"},[["cars","عربيات المعرض"],["partners","حفارات الشراكة 🔒"]].map(([k,l])=>h("button",{type:"button",class:"btn sm "+(S.carTab===k?"on":"ghost"),onclick:()=>{if(k==="partners"){S.excTab="pedit";go("exc");return;}S.carTab=k;S.carEdit=null;S.pForm=null;render()}},l))):null;
   return [tabs,...viewCarsList()];
 }
 function viewCarsList(){
@@ -1144,7 +1145,7 @@ function showTiles(){
   return h("div",{class:"stiles"},
       tile("avail","العربيات المعروضة",m.avVal,"قيمة المعروض بسعر البيع (ج.م)",[m.av.length+" عربية/صنف",m.avBuy?"تكلفة شرائها: "+nf(m.avBuy):null],"var(--green-2)"),
       tile("sold","العربيات المباعة",m.profit,"صافي الربح (ج.م)",[m.sd.length+" عربية","البيع: "+nf(m.sale),"الشراء: "+nf(m.buy)],"var(--gold)"),
-      tile("partners","حفارات الشراكة",m.p.due,"صافي المستحق للشركاء (ج.م)",[m.ex+" حفار","التكلفة: "+nf(m.p.cost),"الإيراد: "+nf(m.p.revenue)],"#2F5D8A"),
+      false&&tile("partners","حفارات الشراكة",m.p.due,"صافي المستحق للشركاء (ج.م)",[m.ex+" حفار","التكلفة: "+nf(m.p.cost),"الإيراد: "+nf(m.p.revenue)],"#2F5D8A"),
       ...ledgerList().filter(onHome).map(L=>{const t=ledgerTotals(L.id);return L.fxMain?tile("L:"+L.id,L.name,t.fx,"الرصيد بال"+(L.currency||"عملة")+" — "+(t.fx>=0?"مدين":"دائن"),[t.n+" حركة","المحصّل: "+nf(t.cr)+" ج.م"],"#7A4E9C"):tile("L:"+L.id,L.name,Math.abs(t.bal),"الرصيد (ج.م) — "+(t.bal>=0?"مدين":"دائن"),[t.n+" حركة"+((()=>{const r=lrowsOf(L.id);return r.length?" · آخر حركة "+r[r.length-1].date:"";})()),t.fx&&!L.fxMixed?("بالعملة: "+nf(t.fx)+" "+(L.currency||"")):null,L.project||null],"#7A4E9C")}));
 }
 function dashStatements(){
@@ -1157,19 +1158,22 @@ function dashStatements(){
     jvCan()?h("div",{style:"display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"},h("button",{class:"btn gold",onclick:()=>go("jv")},"+ تسجيل قيد"),h("button",{class:"btn ghost",onclick:()=>go("jv")},"دفتر القيود ("+jvEntries().length+")"),h("button",{class:"btn ghost",onclick:()=>go("coa")},"شجرة الحسابات")):null,
     h("div",{class:"stiles"},
       sec("inv","📈 الاستثمارات",sum(inv,x=>x.rem),"المتبقي (ج.م)",[inv.length+" استثمار",inv.map(x=>x.L.short||x.L.project||x.L.name).join(" · ")],"#2F5D8A"),
-      sec("show","🚗 معرض السيارات",m.profit,"صافي ربح المباع (ج.م)",[m.av.length+" معروضة · "+m.sd.length+" مباعة","الحفارات · العهد · العمولات"],"var(--green-2)"),
+      sec("show","🚗 معرض السيارات",m.profit,"صافي ربح المباع (ج.م)",[m.av.length+" معروضة · "+m.sd.length+" مباعة","العهد · العمولات"],"var(--green-2)"),
+      (()=>{const X=excList();return sec("exc","🚜 معرض الحفارات",m.p.due,"صافي المستحق لشركاء الحفارات (ج.م)",[(X?X.length:m.ex)+" حفار"+(X?" · "+X.filter(o=>o.sold).length+" مباع":""),"حفارات الشراكة · مخزن المعدات"],"#8A6A2F");})(),
+      (()=>{const C=iniCars(), sd=C.filter(c=>c.status==="sold"), p=sd.reduce((t,c)=>t+(+c.soldPrice||+c.price||0)-carBuy(c)-carSpent(c),0);
+        return sec("ini","🤝 المبادرات",p,"ربح عربيات المبادرات المباعة (ج.م)",[C.length+" عربية · "+sd.length+" مباعة","حسابات أصحاب المبادرات · الرسوم"],"#2F7A7A");})(),
       sec("draw","💸 المسحوبات",sum(dr,x=>x.rem),"المتبقي (ج.م)",[dr.map(x=>x.L.project||x.L.name).join(" · "),"مديونية المجد للمقاولات"],"#9C4E4E"),
       sec("fin","📊 القوائم المالية",S.fin&&S.fin.rows?finNet(finIS(S.fin.rows,"",today())):0,S.fin&&S.fin.rows?"صافي الربح من البداية (ج.م)":"قائمة الدخل · المركز المالي · التدفقات",["مقارنة بالقوائم المعتمدة 18/1/2026","المصدر: ملف الإدخال المصحح"],"#5B4E9C")));
 }
 function viewShow(){
   if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
-  return [stmtHead("معرض السيارات","العربيات · حفارات الشراكة · العهد والعمولات"),h("div",{class:"card"},showTiles())];
+  return [stmtHead("معرض السيارات","العربيات · العهد والعمولات"),h("div",{class:"card"},showTiles())];
 }
 function viewStmt(){
   if(!carPriv()) return [h("p",{class:"empty"},"الكشوفات دي للإدارة بس.")];
   const k=S.stmt||"avail";
-  const sw=h("div",{class:"seg",style:"margin:8px 0 12px;display:flex;gap:6px;flex-wrap:wrap"},[["avail","المعروضة"],["sold","المباعة"],["partners","حفارات الشراكة"]].map(([x,l])=>h("button",{class:"btn sm "+(k===x?"on":"ghost"),onclick:()=>{S.stmt=x;render()}},l)));
-  sw.prepend(...[["inv","📈 الاستثمارات"],["show","🚗 المعرض"],["draw","💸 المسحوبات"]].map(([v,l])=>h("button",{class:"btn sm gold",onclick:()=>go(v)},l)));
+  const sw=h("div",{class:"seg",style:"margin:8px 0 12px;display:flex;gap:6px;flex-wrap:wrap"},[["avail","المعروضة"],["sold","المباعة"]].map(([x,l])=>h("button",{class:"btn sm "+(k===x?"on":"ghost"),onclick:()=>{S.stmt=x;render()}},l)));
+  sw.prepend(...[["inv","📈 الاستثمارات"],["show","🚗 المعرض"],["exc","🚜 الحفارات"],["ini","🤝 المبادرات"],["draw","💸 المسحوبات"]].map(([v,l])=>h("button",{class:"btn sm gold",onclick:()=>go(v)},l)));
   for(const L of ledgerList()) sw.append(h("button",{class:"btn sm "+(k==="L:"+L.id?"on":"ghost"),onclick:()=>{S.stmt="L:"+L.id;render()}},L.short||L.name));
   if(k.startsWith("L:")) return [sw,...stmtLedger(k.slice(2))];
   if(k==="sold") return [sw,...stmtSold()];
@@ -1707,16 +1711,98 @@ function stmtSold(){
     gm?carGLCards(rows,gm):h("p",{class:"muted"},carPriv()?"جاري تحميل ملف الإدخال عشان مصروفات العربيات والمقارنة…":""),
     carSpendCard(rows,"المصروفات على العربيات المباعة")];
 }
+/* ---------- معرض الحفارات: excavators are booked on «مخزن المعدات» 161410 with their own code in p ---------- */
+const excIs=o=>o.eq||S.pexc.has(o.code);
+function excName(o){ const x=S.pexc.get(o.code); if(x&&x.name) return x.name;
+  const r=(o.all||[]).find(r=>/حفار/.test(r.s||""))||(o.all||[])[0]; return r?String(r.s||"").slice(0,60):"حفار "+o.code; }
+function excList(){ const gm=carGL(); if(!gm) return null;
+  const codes=new Set([...[...gm.values()].filter(excIs).map(o=>o.code),...S.pexc.keys()]);
+  return [...codes].map(code=>{ const o=gm.get(code)||{code,buy:0,got:0,exp:0,sale:0,cogs:0,all:[],lines:[]}, x=S.pexc.get(code)||{};
+    const paid=o.buy, got=o.got+o.sale, net=got-paid-o.exp, bal=paid-got;
+    const sold=/بيع|مباع/.test(x.status||"")||(got>0&&bal<=0);
+    return {...o,name:excName(o),part:S.pexc.has(code),cycle:x.cycle||"",status:x.status||(sold?"مباع":"في المخزن"),paid,got,net,bal,sold,order:x.order||999}; })
+    .sort((a,b)=>(a.part===b.part?0:a.part?-1:1)||a.order-b.order||a.code.localeCompare(b.code));
+}
+function viewExc(){
+  if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
+  const k=S.excTab||"list";
+  const sw=h("div",{class:"seg",style:"margin:8px 0 12px;display:flex;gap:6px;flex-wrap:wrap"},
+    ...[["inv","📈 الاستثمارات"],["show","🚗 السيارات"],["ini","🤝 المبادرات"],["draw","💸 المسحوبات"]].map(([v,l])=>h("button",{class:"btn sm gold",onclick:()=>go(v)},l)),
+    ...[["list","كشف الحفارات"],["pstmt","كشف الشراكة"],["pedit","حركات الشراكة (تسجيل)"]].map(([x,l])=>h("button",{class:"btn sm "+(k===x?"on":"ghost"),onclick:()=>{S.excTab=x;S.pForm=null;render()}},l)));
+  if(k==="pstmt") return [sw,...stmtPartners()];
+  if(k==="pedit") return [sw,...viewPartners()];
+  const head=stmtHead("معرض الحفارات","الحفارات من ملف الإدخال (مخزن المعدات 161410) · حفارات الشراكة");
+  const X=excList(); if(!X) return [sw,head,h("p",{class:"empty"},S.fin&&S.fin.err?"ما قدرتش أحمّل ملف الإدخال.":"جاري تحميل ملف الإدخال…")];
+  const m=stmtSummary(), tot=f=>X.reduce((t,o)=>t+f(o),0), stock=X.filter(o=>!o.sold), sold=X.filter(o=>o.sold);
+  const loose=(S.fin.rows||[]).filter(r=>r.c==="161410"&&!r.p), looseBal=loose.reduce((t,r)=>t+(+r.a||0)-(+r.b||0),0);
+  const cols=[{l:"الكود",v:o=>o.code},{l:"الحفار",v:o=>o.name},{l:"النوع",v:o=>o.part?"شراكة":"إنجاز"},{l:"الحالة",v:o=>o.status},
+    {l:"مدين (شراء)",n:1,v:o=>o.paid},{l:"دائن (بيع / نصيب شركاء)",n:1,v:o=>o.got},
+    {l:"الرصيد على مخزن المعدات",n:1,v:o=>o.bal,s:o=>o.bal<-0.5?"color:var(--bad);font-weight:800":"font-weight:800"},{l:"مصروفات عليه",n:1,v:o=>o.exp}];
+  const S2=S.excSel&&X.some(o=>o.code===S.excSel)?S.excSel:(X[0]||{}).code, sel=X.find(o=>o.code===S2);
+  const L=sel?sel.all.slice().sort((a,b)=>a.d.localeCompare(b.d)).map(r=>({r,a:finAcct(r.c)})):[];
+  const lcols=[{l:"التاريخ",v:x=>x.r.d},{l:"الحساب",v:x=>(x.a.name||x.r.c)+" ("+x.r.c+")"},{l:"البيان",v:x=>x.r.s||""},{l:"مدين",n:1,v:x=>+x.r.a||""},{l:"دائن",n:1,v:x=>+x.r.b||""}];
+  return [sw,head,
+    h("div",{class:"kpis"},kpi("عدد الحفارات",X.length,"#8A6A2F",true),kpi("في المخزن",stock.length,"var(--green-2)",true),kpi("مباعة",sold.length,"var(--gold)",true),
+      kpi("رصيد مخزن المعدات (161410)",tot(o=>o.bal)+looseBal,"var(--green-2)"),kpi("مصروفات على الحفارات",tot(o=>o.exp),"#C9822B"),
+      kpi("المستحق لشركاء الحفارات",m.p.due,"#2F5D8A")),
+    h("div",{class:"card"},h("h3",{},"كشف الحفارات"),
+      h("p",{class:"muted"},"من ملف الإدخال: حركة كل حفار على مخزن المعدات (المدين = شراء، الدائن = بيع أو نصيب الشركاء)، والمصروفات المتسجلة عليه. الرصيد الموجب = لسه في المخزن. الرصيد بالسالب = المتسجل كبيع أكبر من المتسجل كشراء، ومحتاج مراجعة (غالباً نصيب إنجاز 25% بس متسجل في الشراء والبيع كامل)."),
+      stmtTable(cols,X,true),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("كشف-الحفارات",cols,X)},"تنزيل (Excel)"),pdfBtn("كشف-الحفارات",cols,X)),
+      loose.length?h("div",{class:"notice",style:"margin-top:10px"},"فيه "+loose.length+" حركة على مخزن المعدات من غير كود حفار، رصيدها "+nf(looseBal)+" (زي «حساب الـ3 حفارات»). لازم تتوزع على الحفارات في الملف عشان الكشف يبقى كامل."):null),
+    h("div",{class:"card"},h("h3",{},"حركات حفار بالتفصيل"),
+      h("label",{},"الحفار",h("select",{onchange:e=>{S.excSel=e.target.value;render();}},X.map(o=>h("option",{value:o.code,selected:o.code===S2},o.code+" – "+o.name)))),
+      L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"مفيش حركات على الحفار ده في الملف."),
+      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حركات-"+S2,lcols,L)},"تنزيل (Excel)"),pdfBtn("حركات-"+S2,lcols,L)):null)];
+}
+/* ---------- المبادرات: cars imported through an initiative (note «مبادرة …») + the initiative accounts in the input file ---------- */
+const iniCars=()=>[...S.cars.values()].filter(c=>/مبادر/.test((c.note||"")+" "+(c.source||""))).sort(byCode);
+function iniAccts(){ const F=S.fin; if(!F||!F.rows){ carGL(); return null; }
+  const m=new Map();
+  for(const r of F.rows){ const a=finAcct(r.c); if(!/مبادر/.test(a.name||"")) continue;
+    const o=m.get(r.c)||{code:r.c,name:a.name,isIS:!finIsBS(a),dr:0,cr:0,rows:[]}; o.dr+=+r.a||0; o.cr+=+r.b||0; o.rows.push(r); m.set(r.c,o); }
+  return [...m.values()].map(o=>({...o,bal:o.dr-o.cr})).sort((a,b)=>a.code.localeCompare(b.code));
+}
+function viewIni(){
+  if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
+  const sw=h("div",{class:"seg",style:"margin:8px 0 12px;display:flex;gap:6px;flex-wrap:wrap"},
+    ...[["inv","📈 الاستثمارات"],["show","🚗 السيارات"],["exc","🚜 الحفارات"],["draw","💸 المسحوبات"]].map(([v,l])=>h("button",{class:"btn sm gold",onclick:()=>go(v)},l)));
+  const C=iniCars(), sale=c=>c.status==="sold"?(+c.soldPrice||+c.price||0):0, pr=c=>c.status==="sold"?sale(c)-carBuy(c)-carSpent(c):0, who=c=>String(c.note||"").replace(/^.*?مبادر[ةه]\s*/,"")||"—";
+  const sold=C.filter(c=>c.status==="sold"), tot=(a,f)=>a.reduce((t,c)=>t+f(c),0);
+  const ccols=[{l:"الكود",v:c=>c.code||""},{l:"العربية",v:c=>carTitle(c)},{l:"صاحب المبادرة",v:who},{l:"الحالة",v:c=>CAR_ST[c.status]||c.status||""},{l:"تاريخ البيع",v:c=>c.soldDate||""},
+    {l:"سعر الشراء",n:1,v:carBuy},{l:"سعر البيع",n:1,v:sale},{l:"الربح",n:1,v:pr,s:c=>pr(c)<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
+  const A=iniAccts();
+  const out=[sw,stmtHead("المبادرات","عربيات مبادرة الاستيراد · حسابات أصحاب المبادرات · رسوم المبادرات"),
+    h("div",{class:"kpis"},kpi("عربيات المبادرات",C.length,"#2F7A7A",true),kpi("مباعة",sold.length,"var(--gold)",true),kpi("إجمالي الشراء",tot(C,carBuy),"var(--muted)"),
+      kpi("إجمالي البيع",tot(sold,sale),"var(--green-2)"),kpi("ربح المباع",tot(sold,pr),tot(sold,pr)<0?"var(--bad)":"var(--green)"),
+      A?kpi("رسوم المبادرات (مصروف)",tot(A.filter(a=>a.isIS),a=>a.bal),"#C9822B"):null),
+    h("div",{class:"card"},h("h3",{},"عربيات المبادرات"),h("p",{class:"muted"},"العربيات اللي في المعرض ومكتوب في ملاحظاتها «مبادرة …». لو فيه عربية مبادرة مش ظاهرة هنا، اكتب «مبادرة + اسم صاحبها» في ملاحظات كارتها."),
+      C.length?stmtTable(ccols,C,true):h("p",{class:"empty"},"مفيش عربيات مبادرة."),
+      C.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("عربيات-المبادرات",ccols,C)},"تنزيل (Excel)"),pdfBtn("عربيات-المبادرات",ccols,C)):null)];
+  if(!A){ out.push(h("p",{class:"empty"},S.fin&&S.fin.err?"ما قدرتش أحمّل ملف الإدخال.":"جاري تحميل حسابات المبادرات من ملف الإدخال…")); return out; }
+  const acols=[{l:"الكود",v:a=>a.code},{l:"الحساب",v:a=>a.name},{l:"حركات",n:1,sum:false,v:a=>a.rows.length},{l:"مدين",n:1,v:a=>a.dr},{l:"دائن",n:1,v:a=>a.cr},
+    {l:"الرصيد",n:1,v:a=>a.bal,s:a=>a.bal<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
+  const k=S.iniSel&&A.some(a=>a.code===S.iniSel)?S.iniSel:(A[0]||{}).code, sel=A.find(a=>a.code===k);
+  const L=sel?sel.rows.slice().sort((a,b)=>a.d.localeCompare(b.d)):[]; let run=0; const LR=L.map(r=>{run+=(+r.a||0)-(+r.b||0);return {r,run};});
+  const lcols=[{l:"التاريخ",v:x=>x.r.d},{l:"البيان",v:x=>x.r.s||""},{l:"مدين",n:1,v:x=>+x.r.a||""},{l:"دائن",n:1,v:x=>+x.r.b||""},{l:"الرصيد",n:1,sum:false,v:x=>x.run}];
+  out.push(h("div",{class:"card"},h("h3",{},"حسابات المبادرات (من ملف الإدخال)"),
+      h("p",{class:"muted"},"كل حساب في الشجرة اسمه فيه «مبادرة». الرصيد الموجب = مدين (لينا)، والسالب = دائن (علينا لصاحب المبادرة)."),
+      stmtTable(acols,A,true),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("حسابات-المبادرات",acols,A)},"تنزيل (Excel)"),pdfBtn("حسابات-المبادرات",acols,A))),
+    h("div",{class:"card"},h("h3",{},"كشف حساب مبادرة"),
+      h("label",{},"الحساب",h("select",{onchange:e=>{S.iniSel=e.target.value;render();}},A.map(a=>h("option",{value:a.code,selected:a.code===k},a.code+" – "+a.name)))),
+      LR.length?stmtTable(lcols,LR,true):h("p",{class:"empty"},"مفيش حركات."),
+      LR.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("كشف-"+k,lcols,LR)},"تنزيل (Excel)"),pdfBtn("كشف-"+k,lcols,LR)):null));
+  return out;
+}
 function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sale and the expenses booked on each car
   const sale=c=>+c.soldPrice||+c.price||0, G=c=>gm.get(String(c.code||""))||{buy:0,exp:0,sale:0,cogs:0,lines:[]};
   // the showroom purchase price already holds the car's expenses, so it is compared with purchase + expenses from the file
-  const bF=c=>G(c).buy||G(c).cogs, tF=c=>bF(c)+G(c).exp, dB=c=>carBuy(c)-tF(c), dS=c=>sale(c)-G(c).sale, red=f=>c=>Math.abs(f(c))>=1?"color:var(--bad);font-weight:700":"";
+  const bF=c=>(G(c).buy-G(c).got)||G(c).cogs, tF=c=>bF(c)+G(c).exp, dB=c=>carBuy(c)-tF(c), dS=c=>sale(c)-G(c).sale, red=f=>c=>Math.abs(f(c))>=1?"color:var(--bad);font-weight:700":"";
   const cols=[{l:"الكود",v:c=>c.code||""},{l:"العربية",v:c=>carTitle(c)},{l:"سعر الشراء (الكشف)",n:1,v:carBuy},{l:"الشراء (الملف)",n:1,v:bF},{l:"مصروفات عليها (الملف)",n:1,v:c=>G(c).exp},{l:"الشراء + المصروفات (الملف)",n:1,v:tF},{l:"فرق التكلفة",n:1,v:dB,s:red(dB)},
     {l:"سعر البيع (الكشف)",n:1,v:sale},{l:"البيع (الملف)",n:1,v:c=>G(c).sale},{l:"فرق البيع",n:1,v:dS,s:red(dS)},
     {l:"الربح حسب الملف",n:1,v:c=>G(c).sale-bF(c)-G(c).exp,s:c=>G(c).sale-bF(c)-G(c).exp<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
   const nB=rows.filter(c=>Math.abs(dB(c))>=1).length, nS=rows.filter(c=>Math.abs(dS(c))>=1).length, nX=rows.filter(c=>!gm.has(String(c.code||""))).length;
-  const codes=new Set([...S.cars.values()].map(c=>String(c.code||""))), orphan=[...gm.values()].filter(o=>!codes.has(o.code)&&(o.exp||o.buy||o.sale)).sort((a,b)=>a.code.localeCompare(b.code));
-  const ocols=[{l:"الكود",v:o=>o.code},{l:"اسم الحساب",v:o=>finAcct(o.code).name||""},{l:"شراء",n:1,v:o=>o.buy||o.cogs},{l:"مصروفات",n:1,v:o=>o.exp},{l:"بيع",n:1,v:o=>o.sale}];
+  const codes=new Set([...S.cars.values()].map(c=>String(c.code||""))), orphan=[...gm.values()].filter(o=>!codes.has(o.code)&&!excIs(o)&&(o.exp||o.buy||o.sale)).sort((a,b)=>a.code.localeCompare(b.code));
+  const ocols=[{l:"الكود",v:o=>o.code},{l:"اسم الحساب",v:o=>finAcct(o.code).name||""},{l:"شراء",n:1,v:o=>(o.buy-o.got)||o.cogs},{l:"مصروفات",n:1,v:o=>o.exp},{l:"بيع",n:1,v:o=>o.sale}];
   const S2=S.carGLsel&&rows.some(c=>c.code===S.carGLsel)?S.carGLsel:((rows.find(c=>G(c).lines.length)||{}).code||"");
   const sel=rows.find(c=>c.code===S2), L=sel?G(sel).lines.slice().sort((a,b)=>a.d.localeCompare(b.d)):[];
   const lcols=[{l:"التاريخ",v:x=>x.d},{l:"الحساب",v:x=>x.acct},{l:"البيان",v:x=>x.s},{l:"المبلغ",n:1,v:x=>x.v}];
