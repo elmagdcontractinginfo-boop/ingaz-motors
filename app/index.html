@@ -1858,7 +1858,7 @@ function iniPeople(){ // one line per initiative owner: from the input file's no
     const a=finAcct(r.c), v=(+r.a||0)-(+r.b||0);
     if(/^1614/.test(r.c)){ if(v>0) o.buy+=v; }
     else if(!finIsBS(a)){ const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec!=="2") o.exp+=v; }
-    else if(!(r.fx&&FXN[r.cur])) o.acct+=v; } // a riyal/dollar line counts in its currency account only
+    if(!(r.fx&&FXN[r.cur])) o.acct+=v; } // حساب جنيه = كل سطور الجنيه في كشف المبادرة · سطر الريال/الدولار في حساب عملته بس
   for(const c of iniCars()){ const n=String(c.note||"").replace(/^.*?مبادر[ةه]\s*/,"").trim()||c.code; let o=[...P.values()].find(x=>x.codes.has(String(c.code)))||get(n); o.codes.add(String(c.code)); o.car=c; }
   for(const o of P.values()){ if(!o.car) o.car=[...S.cars.values()].find(c=>o.codes.has(String(c.code)))||null;
     const c=o.car; o.carName=c?carTitle(c):[...o.cars][0]||""; o.status=c?(CAR_ST[c.status]||c.status||""):(o.st||(o.sale?"اتباعت":"—"));
@@ -1887,14 +1887,14 @@ function viewIni(){
     h("div",{class:"kpis"},kpi("عدد المبادرات",P.length,"#2F7A7A",true),kpi("مباعة",sold.length,"var(--gold)",true),kpi("الشراء",tot(P,o=>o.buy),"var(--muted)"),
       kpi("البيع",tot(P,o=>o.sale),"var(--green-2)"),kpi("الربح",tot(P,o=>o.profit),tot(P,o=>o.profit)<0?"var(--bad)":"var(--green)"),kpi("حساب جنيه",tot(P,o=>o.acct),"#C9822B"),kpi("حساب ريال (ر.س)",tot(P,o=>o.sar),"#2F7A7A"),kpi("حساب دولار ($)",tot(P,o=>o.usd),"#2F5D8A")),
     h("div",{class:"card"},h("h3",{},"المبادرات"),
-      h("p",{class:"muted"},"من عمود «ملاحظات» في ملف الإدخال (مبادرة + اسم الشخص)، ومعاها عربيات المعرض اللي في ملاحظاتها «مبادرة». لكل مبادرة 3 حسابات. «حساب جنيه» = اللي اتدفع أو اتحوّل بالمصري على حساب المبادرة ولسه ما اتقفلش. «حساب ريال» و«حساب دولار» = المبالغ بالعملة من عمود «حساب العملات» في الملف، والعملة متحددة من البيان. الموجب = مدفوع منّا، والسالب = مستلم."),
+      h("p",{class:"muted"},"من عمود «ملاحظات» في ملف الإدخال (مبادرة + اسم الشخص)، ومعاها عربيات المعرض اللي في ملاحظاتها «مبادرة». لكل مبادرة 3 حسابات. «حساب جنيه» = صافي كل حركات المبادرة بالمصري (مدين − دائن)، شامل الشراء والبيع والمصروفات والرسوم، وهو نفس الرقم اللي فوق كشفها. «حساب ريال» و«حساب دولار» = المبالغ بالعملة من عمود «حساب العملات» في الملف، والعملة متحددة من البيان. الموجب = مدفوع منّا، والسالب = مستلم."),
       (()=>{const q=P.flatMap(o=>o.fxq.map(r=>({o,r})));return q.length?h("div",{class:"notice"},"فيه "+q.length+" مبلغ عملة من غير ما البيان يقول عملته إيه، فما اتحسبش: "+q.map(x=>x.o.name+" "+nf(x.r.fx)+" ("+x.r.d+")").join("، ")+"."):null;})(),
       stmtTable(cols,P,true),h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("المبادرات",cols,P)},"تنزيل (Excel)"),pdfBtn("المبادرات",cols,P))),
     h("div",{class:"card"},h("h3",{},"كشف مبادرة"),
       h("label",{},"صاحب المبادرة",h("select",{onchange:e=>{S.iniSel=e.target.value;render();}},P.map(o=>h("option",{value:o.k,selected:o.k===k},o.name+(o.carName?" — "+o.carName:""))))),
       sel?sumBox(iSum):null,
       L.length?stmtTable(lcols,L,true):h("p",{class:"empty"},"المبادرة دي مالهاش حركات في الملف (موجودة في المعرض بس)."),
-      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مبادرة-"+sel.name,lcols,L,{summary:iSum})},"تنزيل (Excel)"),pdfBtn("مبادرة-"+sel.name,lcols,L,{summary:iSum,title:"كشف مبادرة "+sel.name+(sel.carName?" — "+sel.carName:""),sub:"المبادرات — إنجاز موتورز",noTotals:true})):null),
+      L.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("مبادرة-"+sel.name,lcols,L,{summary:iSum})},"تنزيل (Excel)"),pdfBtn("مبادرة-"+sel.name,lcols,L,{summary:iSum,title:"كشف مبادرة "+sel.name+(sel.carName?" — "+sel.carName:""),sub:"المبادرات — إنجاز موتورز"})):null),
     A&&A.length?h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"حسابات المبادرات في الشجرة"),stmtTable(acols,A,true)):null];
 }
 function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sale and the expenses booked on each car
