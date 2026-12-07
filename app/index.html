@@ -1314,8 +1314,8 @@ function viewFin(){
 }
 function finTable(cols,rows,cls){ // rows: {t:'h'|'r'|'s'|'g', cells:[...]}
   return h("div",{class:"tbl stmt"},h("table",{},h("thead",{},h("tr",{},cols.map(c=>h("th",{},c)))),
-    h("tbody",{},rows.map(r=>h("tr",{class:r.t==="s"||r.t==="g"?"tot":"",style:r.t==="h"?"background:var(--line,#eef2ef);font-weight:800":(r.t==="g"?"font-size:1.05em":"")},
-      r.cells.filter((_,i)=>!(r.t==="h"&&i>0)).map((v,i)=>h("td",{class:typeof v==="number"?"n":"",colspan:r.t==="h"?cols.length:null,style:typeof v==="number"&&v<0?"color:var(--bad)":""},typeof v==="number"?nf(v):(v??""))))))));
+    h("tbody",{},rows.map(r=>h("tr",{class:r.t==="s"||r.t==="g"?"tot":"",style:r.t==="h"?(r.rev?"background:#D8EFE2;color:#17683F;font-weight:800":"background:var(--line,#eef2ef);font-weight:800"):(r.t==="g"?"font-size:1.05em":"")+(r.rev&&r.t==="s"?";background:#E6F4EC":"")},
+      r.cells.filter((_,i)=>!(r.t==="h"&&i>0)).map((v,i)=>h("td",{class:typeof v==="number"?"n":"",colspan:r.t==="h"?cols.length:null,style:typeof v==="number"?(r.rev?"color:#17683F;font-weight:700":(v<0?"color:var(--bad)":"")):""},typeof v==="number"?nf(v):(v??""))))))));
 }
 function finISView(F,R,A){
   const IS=finIS(F.rows,R.from,R.to), cmp=!!A, rows=[], csv=[];
@@ -1323,7 +1323,7 @@ function finISView(F,R,A){
   let tot={rev:0,exp:0,arev:0,aexp:0}, gp=null;
   const keys=[...new Set([...Object.keys(IS),...Object.keys(aSec)])].sort();
   for(const k of keys){
-    const rev=finRev(k), s=IS[k]||{}, as=aSec[k], used=new Set();
+    const rev=finRev(k), s=IS[k]||{}, as=aSec[k], used=new Set(), n0r=rows.length;
     rows.push({t:"h",cells:[(as&&as.name)||FIN_SEC[k]||k]});
     let st=0,ast=0;
     for(const [n,o] of Object.entries(s).sort((x,y)=>Math.abs(y[1].dr-y[1].cr)-Math.abs(x[1].dr-x[1].cr))){
@@ -1333,7 +1333,7 @@ function finISView(F,R,A){
     }
     if(as) for(const [nk,al] of as.lines) if(!used.has(nk)){ const av=rev?al.cr-al.dr:al.dr-al.cr; ast+=av; rows.push({t:"r",cells:[al.name+" (في المعتمدة بس)",0,av,-av]}); csv.push([FIN_SEC[k]||k,al.name,0,av]); }
     rows.push({t:"s",cells:cmp?["إجمالي "+((as&&as.name)||FIN_SEC[k]),st,ast,st-ast]:["إجمالي "+(FIN_SEC[k]||k),"",st]});
-    if(rev){tot.rev+=st;tot.arev+=ast;}else{tot.exp+=st;tot.aexp+=ast;}
+    if(rev){tot.rev+=st;tot.arev+=ast; for(let q=n0r;q<rows.length;q++) rows[q].rev=true;}else{tot.exp+=st;tot.aexp+=ast;}
     if(k==="2"){ const g=(IS["1"]?Object.values(IS["1"]).reduce((t,o)=>t+o.cr-o.dr,0):0)-st; const ag=aSec["1"]?[...aSec["1"].lines.values()].reduce((t,l)=>t+l.cr-l.dr,0)-ast:0;
       rows.push({t:"g",cells:cmp?["مجمل الربح",g,ag,g-ag]:["مجمل الربح","",g]}); }
   }
@@ -1398,8 +1398,8 @@ function finAp(ap){
   if(!ap.length) return [h("p",{class:"empty"},"مفيش قوائم معتمدة متسجلة لسه.")];
   return ap.map(A=>{
     const secs=new Map(); for(const l of A.is||[]){ if(!secs.has(l.sec)) secs.set(l.sec,{name:l.secName,L:[]}); secs.get(l.sec).L.push(l); }
-    const ir=[]; let net=0; for(const [k,s] of [...secs.entries()].sort()){ const rev=finRev(k); ir.push({t:"h",cells:[s.name]}); let t=0;
-      for(const l of s.L){ const v=rev?l.cr-l.dr:l.dr-l.cr; t+=v; ir.push({t:"r",cells:[l.name,v]}); } ir.push({t:"s",cells:["إجمالي "+s.name,t]}); net+=rev?t:-t; }
+    const ir=[]; let net=0; for(const [k,s] of [...secs.entries()].sort()){ const rev=finRev(k); ir.push({t:"h",rev,cells:[s.name]}); let t=0;
+      for(const l of s.L){ const v=rev?l.cr-l.dr:l.dr-l.cr; t+=v; ir.push({t:"r",rev,cells:[l.name,v]}); } ir.push({t:"s",rev,cells:["إجمالي "+s.name,t]}); net+=rev?t:-t; }
     ir.push({t:"g",cells:[net>=0?"صافي الربح":"صافي (الخسارة)",net]});
     const br=[]; let cur=null,t=0; for(const l of A.bs||[]){ if(l.sec!==cur){ if(cur!==null) br.push({t:"s",cells:["إجمالي "+cur,t]}); cur=l.sec; t=0; br.push({t:"h",cells:[cur]}); } br.push({t:"r",cells:[l.name,l.bal]}); t+=l.bal; }
     if(cur!==null) br.push({t:"s",cells:["إجمالي "+cur,t]}); br.push({t:"g",cells:["صافي الأصول = حقوق الملكية",A.netAssets||0]});
@@ -1423,8 +1423,8 @@ function finDocs(A){
     can("admin")?h("span",{style:"margin-inline-start:8px"},upBtn,fileI):null);
 }
 function finPdfBtn(name,title,cols,rows){ // financial statement rows {t,cells} → the shared A4 PDF exporter
-  const st=r=>r.t==="h"?"background:#e3ece7;font-weight:800;":r.t==="s"?"background:#f0f4f1;font-weight:700;":r.t==="g"?"background:#d9e8de;font-weight:800;font-size:14px;":"";
-  const C=cols.map((l,i)=>({l,sum:false,n:i>0&&rows.some(r=>typeof r.cells[i]==="number"),v:r=>r.t==="h"&&i>0?"":r.cells[i],s:r=>st(r)+(typeof r.cells[i]==="number"&&r.cells[i]<0?"color:#b3261e;":"")}));
+  const st=r=>r.t==="h"?(r.rev?"background:#D8EFE2;color:#17683F;font-weight:800;":"background:#e3ece7;font-weight:800;"):r.t==="s"?(r.rev?"background:#E6F4EC;":"background:#f0f4f1;")+"font-weight:700;":r.t==="g"?"background:#d9e8de;font-weight:800;font-size:14px;":"";
+  const C=cols.map((l,i)=>({l,sum:false,n:i>0&&rows.some(r=>typeof r.cells[i]==="number"),v:r=>r.t==="h"&&i>0?"":r.cells[i],s:r=>st(r)+(typeof r.cells[i]==="number"?(r.rev?"color:#17683F;":r.cells[i]<0?"color:#b3261e;":""):"")}));
   const b=h("button",{class:"btn sm ghost",type:"button",style:"margin-top:8px;margin-inline-start:6px",onclick:()=>stmtPdf(name,C,rows,b,{title,sub:"إنجاز موتورز — معرض السيارات · المصدر: "+((S.fin&&S.fin.meta&&S.fin.meta.source)||"ملف الإدخال"),noTotals:true})},"تنزيل PDF"); return b;
 }
 async function finCsv(name,cols,rows){
