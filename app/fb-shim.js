@@ -198,7 +198,8 @@
 
   var downloadsApi = {
     save: async function (o) {
-      var u = URL.createObjectURL(o.data), a = document.createElement("a");
+      var d = o.data instanceof Blob ? o.data : new Blob([o.data == null ? "" : o.data], { type: /\.csv$/i.test(o.filename || "") ? "text/csv;charset=utf-8" : "text/plain;charset=utf-8" });
+      var u = URL.createObjectURL(d), a = document.createElement("a");
       a.href = u; a.download = o.filename || "file"; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(function () { URL.revokeObjectURL(u); }, 60000);
     }

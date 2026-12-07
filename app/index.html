@@ -179,8 +179,8 @@ const PERMS={expense:"تسجيل مصروفات",advance:"تسجيل سلف",fue
 const HOLDER=["expense","advance","fuel","oil","custody"];
 const PRESETS={
   "ADMIN":["expense","advance","fuel","oil","custody","viewAll","review","approve","reports","admin"],
-  "مدير ومراجع":["viewAll","review","approve","reports"],
-  "مدير":["viewAll","approve","reports"],
+  "مدير ومراجع":["expense","advance","fuel","oil","custody","viewAll","review","approve","reports","admin"], // managers see everything like ADMIN…
+  "مدير":["expense","advance","fuel","oil","custody","viewAll","approve","reports","admin"],
   "مراجع":["viewAll","review","reports"],
   "موظف":HOLDER,
   "مسئول عهدة":HOLDER
@@ -224,6 +224,7 @@ function myPerms(){
   return p;
 }
 const can=p=>myPerms().includes(p);
+const permsCan=()=>S.isOwner||(S.roles[S.uid]||{}).role==="ADMIN"; // …but only ADMIN adds people or changes roles/permissions
 function roleName(uid){ if(uid===S.uid&&S.isOwner) return OWNER_ROLE; const r=S.roles[uid]; return r?(r.role||"مخصص"):"بانتظار التفعيل"; }
 function personName(uid){ const r=S.roles[uid]; return (r&&r.label)||S.names[uid]||(uid===S.uid?"أنت":"مستخدم"); }
 function statusOf(e){
@@ -502,7 +503,7 @@ function viewHome(){
         ev.target.disabled=true;try{await S.db.doc("members/"+safeSeg(S.uid)).set({uid:S.uid,joinedAt:(S.memberDocs.get(S.uid)||{}).joinedAt||new Date().toISOString(),claimName:n,claimAt:new Date().toISOString()});S.myClaim=n;render();}catch(x){ev.target.disabled=false;toast("ما اتبعتش — جرّب تاني");}}},"ابعت طلب التفعيل"):null));
     return out;
   }
-  if(can("admin")) { const rq=activationRequests(); if(rq) out.push(rq); }
+  if(can("admin")&&permsCan()) { const rq=activationRequests(); if(rq) out.push(rq); }
   if(carPriv()) out.push(dashStatements());
   const types=entryTypes();
   if(types.length){
@@ -1006,14 +1007,14 @@ let PDFLIB=null;
 const loadJs=src=>new Promise((res,rej)=>{const x=document.createElement("script");x.src=src;x.onload=res;x.onerror=rej;document.head.appendChild(x);});
 function pdfLibs(){ if(!PDFLIB) PDFLIB=Promise.all([loadJs("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"),loadJs("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js")]).catch(e=>{PDFLIB=null;throw e;}); return PDFLIB; }
 function pdfBtn(name,cols,rows){ const b=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf(name,cols,rows,b)},"تنزيل PDF"); return b; }
-async function stmtPdf(name,cols,rows,btn){
+async function stmtPdf(name,cols,rows,btn,o={}){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const old=btn.textContent; btn.disabled=true; btn.textContent="جاري تجهيز الـPDF…";
   const host=h("div",{style:"position:absolute;left:0;top:0;width:1123px;background:#fff;z-index:-1;pointer-events:none"}); const sy=window.scrollY;
   try{
     await pdfLibs();
-    const title=(document.querySelector(".stmt-h h2")||{}).textContent||name.replace(/-/g," ");
-    const sub=(document.querySelector(".stmt-h .muted")||{}).textContent||"";
+    const title=o.title||(document.querySelector(".stmt-h h2")||{}).textContent||name.replace(/-/g," ");
+    const sub=o.sub!=null?o.sub:(document.querySelector(".stmt-h .muted")||{}).textContent||"";
     const logo=(document.getElementById("logo")||{}).src||"";
     const date=new Date().toLocaleDateString("ar-EG",{weekday:"long",day:"numeric",month:"long",year:"numeric"});
     const td="border:1px solid #c9cfcc;padding:5px 6px;", num=c=>c.n?"text-align:left;direction:ltr;white-space:nowrap;":"";
@@ -1030,7 +1031,7 @@ async function stmtPdf(name,cols,rows,btn){
         h("table",{style:"width:100%;border-collapse:collapse"},
           h("thead",{},h("tr",{},cols.map(c=>h("th",{style:td+"background:#1E4D3A;color:#fff;font-weight:700;text-align:center;white-space:nowrap"},c.l)))),
           h("tbody",{},pr.map((r,i)=>h("tr",{style:i%2?"background:#f3f6f4":""},cols.map((c,j)=>h("td",{style:td+num(c)+(longCol[j]?"":"white-space:nowrap;")+(c.s?c.s(r):"")},longCol[j]?h("div",{style:"min-width:200px;max-width:320px;white-space:normal;overflow-wrap:anywhere"},String(val(c,r))):String(val(c,r)))))),
-            last&&rows.length?h("tr",{style:"background:#e6efe9;font-weight:800"},cols.map((c,i)=>h("td",{style:td+num(c)+"white-space:nowrap"},totals[i]))):null)),
+            last&&rows.length&&!o.noTotals?h("tr",{style:"background:#e6efe9;font-weight:800"},cols.map((c,i)=>h("td",{style:td+num(c)+"white-space:nowrap"},totals[i]))):null)),
         rows.length?null:h("p",{},"مفيش حركات."),
         h("div",{style:"display:flex;justify-content:space-between;margin-top:10px;color:#55635c;font-size:11px"},h("span",{},"إنجاز موتورز"),h("span",{},"صفحة "+(k+1)+" من "+n)));
     document.body.append(host); window.scrollTo(0,0);
@@ -1194,7 +1195,8 @@ function finISView(F,R,A){
   return [h("div",{class:"kpis"},kpi("الإيرادات",tot.rev,"var(--green-2)"),kpi("التكاليف والمصروفات",tot.exp,"var(--gold)"),kpi(net>=0?"صافي الربح":"صافي الخسارة",Math.abs(net),net>=0?"var(--green)":"var(--bad)"),cmp?kpi("فرق صافي الربح عن المعتمدة",net-anet,"#2F5D8A"):null),
     h("div",{class:"card"},h("h3",{},"قائمة الدخل — "+per),cmp?h("p",{class:"muted"},"مقارنة بـ «"+A.title+"» ("+A.signed+")"):null,
       finTable(cmp?["البند","حسب الملف","المعتمدة","الفرق"]:["البند","الأكواد","المبلغ"],rows),
-      h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("قائمة-الدخل",["القسم","البند","المبلغ",cmp?"المعتمدة":""],csv)},"تنزيل (CSV)"))];
+      h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("قائمة-الدخل",["القسم","البند","المبلغ",cmp?"المعتمدة":""],csv)},"تنزيل (CSV)"),
+      finPdfBtn("قائمة-الدخل","قائمة الدخل — "+per+(cmp?" (مقارنة بالمعتمدة)":""),cmp?["البند","حسب الملف","المعتمدة","الفرق"]:["البند","الأكواد","المبلغ"],rows))];
 }
 function finBS(F,R,A){
   const B=finBal(F.rows,R.to), g=new Map(); let assets=0,le=0;
@@ -1212,7 +1214,8 @@ function finBS(F,R,A){
   const out=[h("div",{class:"kpis"},kpi("إجمالي الأصول",assets,"var(--green-2)"),kpi("الالتزامات وحقوق الملكية",le,"var(--gold)"),kpi(Math.abs(diff)<1?"متوازن ✓":"فرق",diff,Math.abs(diff)<1?"var(--green)":"var(--bad)")),
     h("div",{class:"card"},h("h3",{},"المركز المالي في "+R.to.split("-").reverse().join("/")),h("p",{class:"muted"},"الأصول بالرصيد المدين · الالتزامات وحقوق الملكية بالرصيد الدائن (السالب بالأحمر)."),
       Math.abs(diff)>=1?h("div",{class:"notice"},"الفرق "+nf(diff)+" جاي من قيود في الملف طرفها المدين والدائن متسجلين بتاريخين مختلفين، فبيظهر في التواريخ اللي في النص. الملف كله متوازن، ولو اخترت تاريخ النهارده الفرق بيبقى صفر. هيتصلح مع المراجعة."):null,
-      finTable(["الحساب","الكود","الرصيد"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("المركز-المالي",["المجموعة","البند","الكود","الحساب","الرصيد"],csv)},"تنزيل (CSV)"))];
+      finTable(["الحساب","الكود","الرصيد"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("المركز-المالي",["المجموعة","البند","الكود","الحساب","الرصيد"],csv)},"تنزيل (CSV)"),
+      finPdfBtn("المركز-المالي","المركز المالي في "+R.to.split("-").reverse().join("/"),["الحساب","الكود","الرصيد"],rows))];
   if(A){ const cr=[]; let sa=0,sf=0;
     for(const l of A.bs||[]){ const f=B.get(String(l.code))||0; sa+=l.bal; sf+=f; cr.push({t:"r",cells:[l.sec,l.name,String(l.code||""),l.bal,f,f-l.bal]}); }
     cr.push({t:"g",cells:["صافي الأصول (حقوق الملكية)","","",A.netAssets||sa,sf,sf-(A.netAssets||sa)]});
@@ -1240,7 +1243,8 @@ function finCF(F,R){
   return [h("div",{class:"kpis"},kpi("التشغيل",o,"var(--green-2)"),kpi("الاستثمار",i,"#2F5D8A"),kpi("التمويل",f,"var(--gold)"),kpi("النقدية آخر الفترة",c1,"var(--green)")),
     h("div",{class:"card"},h("h3",{},"قائمة التدفقات النقدية (الطريقة غير المباشرة) — "+(R.from?R.from.split("-").reverse().join("/"):"من البداية")+" ← "+R.to.split("-").reverse().join("/")),
       h("p",{class:"muted"},"موجب = نقدية داخلة · سالب = نقدية خارجة. النقدية = البنوك والخزن والعهد."+(Math.abs(chk)>1?" ⚠️ فرق مطابقة "+nf(chk):" ✓ مطابقة لأرصدة النقدية")),
-      finTable(["البند","المبلغ"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("التدفقات-النقدية",["القسم","البند","المبلغ"],csv)},"تنزيل (CSV)"))];
+      finTable(["البند","المبلغ"],rows),h("button",{class:"btn sm ghost",style:"margin-top:8px",onclick:()=>finCsv("التدفقات-النقدية",["القسم","البند","المبلغ"],csv)},"تنزيل (CSV)"),
+      finPdfBtn("التدفقات-النقدية","قائمة التدفقات النقدية — "+(R.from?R.from.split("-").reverse().join("/"):"من البداية")+" ← "+R.to.split("-").reverse().join("/"),["البند","المبلغ"],rows))];
 }
 function finAp(ap){
   if(!ap.length) return [h("p",{class:"empty"},"مفيش قوائم معتمدة متسجلة لسه.")];
@@ -1269,6 +1273,11 @@ function finDocs(A){
     fileI.value=""; upBtn.disabled=false; upBtn.textContent="📎 إضافة مستند"; });
   return h("div",{style:"margin:8px 0"},h("b",{},"المستندات: "),docs.length?docs.map(d=>h("span",{style:"margin-inline-end:10px"},docLink(d))):h("span",{class:"muted"},"مفيش"),
     can("admin")?h("span",{style:"margin-inline-start:8px"},upBtn,fileI):null);
+}
+function finPdfBtn(name,title,cols,rows){ // financial statement rows {t,cells} → the shared A4 PDF exporter
+  const st=r=>r.t==="h"?"background:#e3ece7;font-weight:800;":r.t==="s"?"background:#f0f4f1;font-weight:700;":r.t==="g"?"background:#d9e8de;font-weight:800;font-size:14px;":"";
+  const C=cols.map((l,i)=>({l,sum:false,n:i>0&&rows.some(r=>typeof r.cells[i]==="number"),v:r=>r.t==="h"&&i>0?"":r.cells[i],s:r=>st(r)+(typeof r.cells[i]==="number"&&r.cells[i]<0?"color:#b3261e;":"")}));
+  const b=h("button",{class:"btn sm ghost",type:"button",style:"margin-top:8px;margin-inline-start:6px",onclick:()=>stmtPdf(name,C,rows,b,{title,sub:"إنجاز موتورز — معرض السيارات · المصدر: "+((S.fin&&S.fin.meta&&S.fin.meta.source)||"ملف الإدخال"),noTotals:true})},"تنزيل PDF"); return b;
 }
 async function finCsv(name,cols,rows){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
@@ -1681,7 +1690,7 @@ function viewAdmin(){
   const people=[...new Set([S.uid,...S.members])];
   const users=h("div",{class:"list"},people.map(u=>userRow(u)));
   return [h("h2",{},"الإدارة"),
-    staffCard(),
+    permsCan()?staffCard():h("div",{class:"card"},h("p",{class:"muted",style:"margin:0"},"🔒 إضافة الموظفين وتعديل الصلاحيات لحساب الشركة (ADMIN) بس.")),
     S.canEdit?acctCard():null,
     h("div",{class:"card"},h("h3",{},"القوائم"),form)];
 }
