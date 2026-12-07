@@ -233,9 +233,10 @@ function statusOf(e){
   if(e.updatedAt&&a.at&&e.updatedAt>a.at) return "pending";
   return a.status;
 }
+const MANAGER_ROLES=["مدير","مدير ومراجع","مراجع"]; // managers see everything but never hold a custody
 function holders(){ // people who hold a custody (can record spending)
   const ids=[...new Set([S.uid,...S.members])];
-  return ids.filter(u=>{ if(u===S.uid&&S.isOwner) return true; const r=S.roles[u]; const p=r?(r.perms||PRESETS[r.role]||[]):[]; return SPEND.some(t=>p.includes(t))||p.includes("custody"); });
+  return ids.filter(u=>{ if(u===S.uid&&S.isOwner) return true; const r=S.roles[u]; if(r&&MANAGER_ROLES.includes(r.role)) return false; const p=r?(r.perms||PRESETS[r.role]||[]):[]; return SPEND.some(t=>p.includes(t))||p.includes("custody"); });
 }
 function custodyOf(uid,{from="",to="9999",onlyApproved=false}={}){
   const o={open:0,recv:0,ret:0,spent:0,pend:0};
