@@ -348,7 +348,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   }
   watchEntries(S.uid);
   window.addEventListener("hashchange",()=>{const v=location.hash.slice(1);if(v&&v!==S.view){S.view=v;render()}});
-  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show","fin","exc","ini"].includes(v)) S.view=v;
+  const v=location.hash.slice(1); if(["home","add","log","cars","reports","admin","stmt","jv","coa","draw","inv","show","fin","exc","ini","nocar"].includes(v)) S.view=v;
   render();
 })();
 function err(e){ if(e&&e.code==="revoked"){renderNoDb("تم إيقاف وصولك للتطبيق.");return;} console.warn(e); }
@@ -422,6 +422,7 @@ function render(){
   else if(v==="fin") main.append(...viewFin().filter(Boolean));
   else if(v==="exc") main.append(...viewExc().filter(Boolean));
   else if(v==="ini") main.append(...viewIni().filter(Boolean));
+  else if(v==="nocar") main.append(...viewNoCar().filter(Boolean));
   else if(v==="reports"&&can("reports")) main.append(...viewReports().filter(Boolean));
   else if(v==="admin"&&can("admin")) main.append(...viewAdmin().filter(Boolean));
   else main.append(...viewHome().filter(Boolean));
@@ -1237,6 +1238,7 @@ function dashStatements(){
       (()=>{const X=excList();return sec("exc","🚜 معرض الحفارات",m.p.due,"صافي المستحق لشركاء الحفارات (ج.م)",[(X?X.length:m.ex)+" حفار"+(X?" · "+X.filter(o=>o.sold).length+" مباع":""),"حفارات الشراكة · مخزن المعدات"],"#8A6A2F");})(),
       (()=>{const P=iniPeople(); if(!P){const C=iniCars();return sec("ini","🤝 المبادرات",0,"مبادرات استيراد السيارات",[C.length+" عربية"],"#2F7A7A");}
         return sec("ini","🤝 المبادرات",P.reduce((t,o)=>t+o.profit,0),"ربح المبادرات (ج.م)",[P.length+" مبادرة · "+P.filter(o=>o.sold).length+" مباعة","أرصدة حساباتها: "+nf(P.reduce((t,o)=>t+o.acct,0))],"#2F7A7A");})(),
+      (()=>{const R=ncRows(); if(!R) return null; const t=R.filter(r=>!r.pf); return sec("nocar","⚠️ تكاليف من غير عربية",t.reduce((s,r)=>s+(fxU(r)?0:(+r.a||0)-(+r.b||0)),0),"مبلغ تكاليف عمليات مش مربوطة على عربية (ج.م)",[t.length+" حركة محتاجة عربية",R.length-t.length+" اتربطت"],t.length?"#B3412E":"var(--ok)");})(),
       sec("draw","💸 المسحوبات",sum(dr,x=>x.rem),"المتبقي (ج.م)",[dr.map(x=>x.L.project||x.L.name).join(" · "),"مديونية المجد للمقاولات"],"#9C4E4E"),
       sec("fin","📊 القوائم المالية",S.fin&&S.fin.rows?finNet(finIS(S.fin.rows,"",today())):0,S.fin&&S.fin.rows?"صافي الربح من البداية (ج.م)":"قائمة الدخل · المركز المالي · التدفقات",["مقارنة بالقوائم المعتمدة 18/1/2026","المصدر: ملف الإدخال المصحح"],"#5B4E9C")));
 }
@@ -1263,9 +1265,50 @@ async function finLoad(){
     const rows=[]; for(const p of parts) rows.push(...(((p.data&&p.data())||{}).rows||[]));
     const ap=(await S.db.collection("fin").get()).docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
     let ini=[]; try{ ini=(((await S.db.doc("gl/ini").get()).data())||{}).rows||[]; }catch(e){}
-    S.fin={meta:m,rows,ap,ini}; }
+    let fix=[]; try{ fix=(((await S.db.doc("gl/carfix").get()).data())||{}).rows||[]; }catch(e){}
+    S.fin={meta:m,rows,ap,ini,fix}; ncApply(); }
   catch(e){ S.fin={err:true}; }
   render();
+}
+// operating costs (section 3) must carry a car: rows the file left without one are flagged, and the car picked for each is kept in gl/carfix
+const ncKeys=rows=>{const seen={};return rows.map(r=>{const b=[r.d,r.c,+r.a||0,+r.b||0,String(r.s||"").trim()].join("|");seen[b]=(seen[b]||0)+1;return b+"#"+seen[b];});};
+function ncApply(){ const F=S.fin; if(!F||!F.rows) return; const fx=new Map((F.fix||[]).map(x=>[x.k,x.p])); const ks=ncKeys(F.rows);
+  F.rows.forEach((r,i)=>{ r._k=ks[i]; if(r.pf){ delete r.p; delete r.pf; } if(!r.p&&fx.has(ks[i])){ r.p=fx.get(ks[i]); r.pf=1; } }); CARGL=null; }
+const ncIs=r=>{const a=finAcct(r.c);return !finIsBS(a)&&finSec(a)==="3";};
+const ncRows=()=>{const F=S.fin;return F&&F.rows?F.rows.filter(r=>ncIs(r)&&(!r.p||r.pf)):null;};
+async function ncSave(r,code){ const F=S.fin; code=String(code||"").trim().split(/\s/)[0];
+  if(code&&!/^\d{6}$/.test(code)){ toast("اكتب كود العربية (6 أرقام) أو اختارها من القايمة"); return; }
+  const fix=(F.fix||[]).filter(x=>x.k!==r._k); if(code) fix.push({k:r._k,p:code,by:S.uid||"",at:new Date().toISOString()});
+  try{ await S.db.doc("gl/carfix").set({rows:fix}); F.fix=fix; ncApply(); toast(code?"اتربطت على "+code:"اتشال الربط"); render(); }
+  catch(e){ toast("ماتحفظش: "+(e.message||e)); } }
+function viewNoCar(){
+  if(!carPriv()) return [h("p",{class:"empty"},"الصفحة دي للإدارة بس.")];
+  const R=ncRows(); if(!R){ if(!S.fin||!S.fin.loading) finLoad(); return [stmtHead("تكاليف عمليات من غير عربية",""),h("p",{class:"muted"},"جاري تحميل ملف الإدخال…")]; }
+  const opts=[]; const seen=new Set();
+  for(const c of S.cars.values()) if(c.code&&!seen.has(String(c.code))){ seen.add(String(c.code)); opts.push(h("option",{value:c.code+" "+carTitle(c)})); }
+  for(const a of S.coa.values()) if(/^1614\d\d$/.test(a.code)&&!/00$/.test(a.code)&&!seen.has(a.code)){ seen.add(a.code); opts.push(h("option",{value:a.code+" "+a.name})); }
+  const carN=c=>{const x=[...S.cars.values()].find(k=>String(k.code)===String(c));return x?carTitle(x):(finAcct(c).name||"");};
+  const todo=R.filter(r=>!r.pf).sort((a,b)=>a.d.localeCompare(b.d)), done=R.filter(r=>r.pf).sort((a,b)=>a.d.localeCompare(b.d));
+  const amt=r=>(+r.a||0)-(+r.b||0), tot=x=>x.reduce((t,r)=>t+(fxU(r)?0:amt(r)),0);
+  const by={}; for(const r of todo){ const n=finAcct(r.c).name||r.c; (by[n]=by[n]||{n,c:r.c,k:0,v:0}); by[n].k++; by[n].v+=fxU(r)?0:amt(r); }
+  const q=(S.ncQ||"").trim(), list=q?todo.filter(r=>[r.d,r.c,finAcct(r.c).name,r.s].join(" ").includes(q)):todo;
+  const row=(r,isDone)=>h("tr",{},h("td",{},r.d),h("td",{},(finAcct(r.c).name||"")+" ("+r.c+")"),h("td",{style:"max-width:240px;white-space:normal;font-size:.9em"},r.s||""),
+    h("td",{class:"n"},fxU(r)?nf(r.x)+" "+FXN[r.u]:nf(amt(r))),
+    h("td",{},isDone?h("span",{},"🚗 "+r.p+" "+carN(r.p)+" ",h("button",{class:"btn sm ghost",onclick:()=>ncSave(r,"")},"شيل")):
+      h("span",{style:"display:flex;gap:4px"},h("input",{list:"nc-cars",placeholder:"كود العربية",style:"width:120px",onkeydown:e=>{if(e.key==="Enter")ncSave(r,e.target.value);}}),
+        h("button",{class:"btn sm gold",onclick:e=>ncSave(r,e.target.previousSibling.value)},"اربط"))));
+  const tbl=(arr,isDone)=>h("div",{class:"tbl"},h("table",{},h("thead",{},h("tr",{},["التاريخ","الحساب","البيان","المبلغ","العربية"].map(x=>h("th",{},x)))),h("tbody",{},arr.map(r=>row(r,isDone)))));
+  const ecols=[{l:"التاريخ",v:r=>r.d},{l:"الكود",v:r=>r.c},{l:"الحساب",v:r=>finAcct(r.c).name||""},{l:"البيان",v:r=>r.s||""},{l:"المبلغ (جنيه)",n:1,v:r=>fxU(r)?"":amt(r)},{l:"بالعملة",v:r=>fxU(r)?nf(r.x)+" "+FXN[r.u]:""},{l:"العربية",v:()=>""}];
+  return [stmtHead("⚠️ تكاليف عمليات من غير عربية","أي حركة على حسابات تكاليف العمليات لازم يكون قصادها عربية"),
+    h("datalist",{id:"nc-cars"},opts),
+    h("div",{class:"kpis"},kpi("محتاجة عربية",todo.length,todo.length?"var(--bad)":"var(--ok)",true),kpi("مبلغها (ج.م)",tot(todo),"var(--bad)"),kpi("اتربطت",done.length,"var(--ok)",true),kpi("مبلغ اللي اتربط",tot(done),"var(--ok)")),
+    todo.length?h("div",{class:"card"},h("h3",{},"حسب الحساب"),stmtTable([{l:"الحساب",v:o=>o.n+" ("+o.c+")"},{l:"عدد",n:1,v:o=>o.k},{l:"المبلغ",n:1,v:o=>o.v}],Object.values(by).sort((a,b)=>b.v-a.v),true)):null,
+    h("div",{class:"card"},h("h3",{},"محتاجة عربية ("+todo.length+")"),
+      h("p",{class:"muted"},"اكتب كود العربية أو اختارها من القايمة ودوس «اربط». الربط بيتحفظ ويظهر على طول في مصروفات العربية ومقارنة المباعة. لو الحركة مش بتاعة عربية أصلاً لازم الحساب نفسه يتصحح في ملف الإدخال."),
+      h("label",{},"بحث",h("input",{id:"nc-q",value:S.ncQ||"",oninput:e=>{S.ncQ=e.target.value;clearTimeout(viewNoCar._t);viewNoCar._t=setTimeout(()=>{render();const i=document.getElementById("nc-q");if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)}})),
+      list.length?tbl(list,false):h("p",{class:"empty"},todo.length?"مفيش نتايج.":"كل تكاليف العمليات مربوطة على عربيات ✅"),
+      todo.length?h("div",{style:"display:flex;gap:6px;margin-top:8px"},h("button",{class:"btn sm ghost",onclick:()=>stmtCsv("تكاليف-عمليات-بدون-عربية",ecols,todo)},"تنزيل (Excel)"),pdfBtn("تكاليف-عمليات-بدون-عربية",ecols,todo)):null),
+    done.length?h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"✅ اتربطت ("+done.length+")"),tbl(done,true)):null];
 }
 const finNorm=s=>String(s||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").replace(/^\d+\s*-\s*/,"").replace(/[^؀-ۿA-Za-z0-9]/g,"");
 function finAcct(code){
