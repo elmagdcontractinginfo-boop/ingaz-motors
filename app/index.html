@@ -964,7 +964,7 @@ function carGL(){
 const carG=c=>{const m=carGL();return (m&&c.code&&m.get(String(c.code)))||null;};
 const carExpF=c=>{const o=carG(c);return o?o.exp:0;};
 function viewCars(){
-  const tabs=carPriv()?h("div",{class:"seg",style:"margin-bottom:12px"},[["cars","عربيات المعرض"],["partners","حفارات الشراكة 🔒"]].map(([k,l])=>h("button",{type:"button",class:"btn sm "+(S.carTab===k?"on":"ghost"),onclick:()=>{if(k==="partners"){S.excTab="pedit";go("exc");return;}S.carTab=k;S.carEdit=null;S.pForm=null;render()}},l))):null;
+  const tabs=carPriv()?h("div",{class:"seg",style:"margin-bottom:12px"},[["cars","عربيات المعرض"],["partners","حفارات الشراكة 🔒"],["nocar","⚠️ تكاليف من غير عربية"+(()=>{const R=ncRows();return R?" ("+R.filter(r=>!r.pf).length+")":"";})()]].map(([k,l])=>h("button",{type:"button",class:"btn sm "+(S.carTab===k?"on":"ghost"),onclick:()=>{if(k==="partners"){S.excTab="pedit";go("exc");return;}if(k==="nocar"){go("nocar");return;}S.carTab=k;S.carEdit=null;S.pForm=null;render()}},l))):null;
   return [tabs,...viewCarsList()];
 }
 function viewCarsList(){
@@ -1238,7 +1238,6 @@ function dashStatements(){
       (()=>{const X=excList();return sec("exc","🚜 معرض الحفارات",m.p.due,"صافي المستحق لشركاء الحفارات (ج.م)",[(X?X.length:m.ex)+" حفار"+(X?" · "+X.filter(o=>o.sold).length+" مباع":""),"حفارات الشراكة · مخزن المعدات"],"#8A6A2F");})(),
       (()=>{const P=iniPeople(); if(!P){const C=iniCars();return sec("ini","🤝 المبادرات",0,"مبادرات استيراد السيارات",[C.length+" عربية"],"#2F7A7A");}
         return sec("ini","🤝 المبادرات",P.reduce((t,o)=>t+o.profit,0),"ربح المبادرات (ج.م)",[P.length+" مبادرة · "+P.filter(o=>o.sold).length+" مباعة","أرصدة حساباتها: "+nf(P.reduce((t,o)=>t+o.acct,0))],"#2F7A7A");})(),
-      (()=>{const R=ncRows(); if(!R) return null; const t=R.filter(r=>!r.pf); return sec("nocar","⚠️ تكاليف من غير عربية",t.reduce((s,r)=>s+(fxU(r)?0:(+r.a||0)-(+r.b||0)),0),"مبلغ تكاليف عمليات مش مربوطة على عربية (ج.م)",[t.length+" حركة محتاجة عربية",R.length-t.length+" اتربطت"],t.length?"#B3412E":"var(--ok)");})(),
       sec("draw","💸 المسحوبات",sum(dr,x=>x.rem),"المتبقي (ج.م)",[dr.map(x=>x.L.project||x.L.name).join(" · "),"مديونية المجد للمقاولات"],"#9C4E4E"),
       sec("fin","📊 القوائم المالية",S.fin&&S.fin.rows?finNet(finIS(S.fin.rows,"",today())):0,S.fin&&S.fin.rows?"صافي الربح من البداية (ج.م)":"قائمة الدخل · المركز المالي · التدفقات",["مقارنة بالقوائم المعتمدة 18/1/2026","المصدر: ملف الإدخال المصحح"],"#5B4E9C")));
 }
