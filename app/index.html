@@ -1812,13 +1812,18 @@ function stmtAvail(){
   const rows=[...S.cars.values()].filter(c=>c.status!=="sold").sort(byCode);
   const cols=[{l:"الكود",v:c=>c.code||""},{l:"الموديل",v:c=>c.make},{l:"الحالة",v:c=>CAR_ST[c.status||"available"]},{l:"المنشأ",v:c=>c.origin},{l:"الفئة",v:c=>c.trim},{l:"سنة الصنع",v:c=>c.year},{l:"اللون",v:c=>c.color},
     {l:"وكيل / استيراد",v:c=>c.source},{l:"زيرو / مستعمل",v:c=>c.cond},{l:"العداد",v:c=>c.km},{l:"العدد",v:c=>+c.qty||1,n:true},{l:"سعر البيع",v:c=>+c.price||0,n:true},
-    {l:"إجمالي البيع",v:c=>(+c.price||0)*(+c.qty||1),n:true},{l:"سعر الشراء 🔒",v:c=>carBuy(c)||"",n:true},{l:"اتصرف عليها",v:c=>carSpent(c),n:true},
-    {l:"الربح المتوقع",v:c=>carBuy(c)?(+c.price||0)-carBuy(c)-carSpent(c):"",n:true,s:c=>{const b=carBuy(c);return b&&(+c.price||0)-b-carSpent(c)<0?"color:var(--bad)":""}}];
+    {l:"إجمالي البيع",v:c=>(+c.price||0)*(+c.qty||1),n:true},{l:"سعر الشراء 🔒",priv:1,v:c=>carBuy(c)||"",n:true},{l:"اتصرف عليها",priv:1,v:c=>carSpent(c),n:true},
+    {l:"الربح المتوقع",priv:1,v:c=>carBuy(c)?(+c.price||0)-carBuy(c)-carSpent(c):"",n:true,s:c=>{const b=carBuy(c);return b&&(+c.price||0)-b-carSpent(c)<0?"color:var(--bad)":""}}];
   const m=stmtSummary(), miss=rows.filter(c=>!carBuy(c)).length;
   return [stmtHead("كشف العربيات المعروضة","المعرض"),
     h("div",{class:"kpis"},kpi("عدد المعروض",rows.length,"var(--green)",true),kpi("قيمته بسعر البيع",m.avVal,"var(--gold)"),kpi("تكلفة الشراء المسجلة",m.avBuy,"var(--muted)"),kpi("اتصرف عليها",rows.reduce((s,c)=>s+carSpent(c),0),"#C9822B")),
     miss?h("p",{class:"muted",style:"color:var(--warn)"},miss+" صنف من غير سعر شراء — ابعتهولي أو اكتبه من شاشة المعرض علشان الربح المتوقع يظهر."):null,
-    h("div",{class:"card"},stmtTable(cols,rows,true),h("button",{class:"btn sm ghost",style:"margin-top:10px",onclick:()=>stmtCsv("كشف-المعروض",cols,rows)},"تنزيل الكشف (Excel)"),pdfBtn("كشف-المعروض",cols,rows)),
+    h("div",{class:"card"},stmtTable(cols,rows,true),(()=>{ // downloads leave out purchase price, spend and expected profit unless asked
+      const dc=()=>S.avPriv?cols:cols.filter(c=>!c.priv);
+      const pb=h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtPdf("كشف-المعروض",dc(),rows,pb,{})},"تنزيل PDF");
+      return h("div",{style:"margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"},
+        h("label",{style:"display:flex;flex-direction:row;gap:6px;align-items:center;font-weight:600;margin:0"},h("input",{type:"checkbox",checked:!!S.avPriv,style:"width:18px;height:18px;margin:0;flex:none",onchange:e=>{S.avPriv=e.target.checked;}}),"التنزيل فيه سعر الشراء واتصرف عليها والربح المتوقع"),
+        h("button",{class:"btn sm ghost",type:"button",onclick:()=>stmtCsv("كشف-المعروض",dc(),rows)},"تنزيل الكشف (Excel)"),pb);})()),
     carSpendCard(rows,"المصروفات على العربيات المعروضة")];
 }
 function stmtSold(){
