@@ -923,7 +923,7 @@ async function exportStatement(u,open,rows){
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   let run=open; const out=[["التاريخ","البيان","وارد","منصرف","الرصيد","الحالة"],[S.rep.from,"رصيد أول المدة","","",run.toFixed(2),""]];
   for(const e of rows){const v=custodyDelta(e);run+=v;const[a,b]=describe(e);out.push([e.date,a+(b?" — "+b:""),v>0?v.toFixed(2):"",v<0?(-v).toFixed(2):"",run.toFixed(2),STATUS[statusOf(e)]]);}
-  try{ await dl.save({filename:"custody-"+S.rep.from+"_"+S.rep.to+".csv",data:"\ufeff"+out.map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
+  await saveXlsx(dl,"custody-"+S.rep.from+"_"+S.rep.to,out,{sheet:"كشف العهدة"});
 }
 function kpi(l,v,c,plain){return h("div",{class:"kpi",style:"--c:"+c},h("span",{},l),h("b",{},typeof v==="string"?v:plain?(Number(v)||0).toLocaleString("en-US",{maximumFractionDigits:2}):fmt(v)))}
 async function exportCsv(arr){
@@ -931,8 +931,7 @@ async function exportCsv(arr){
   const cols=["التاريخ","النوع","البند/العامل/المعدة","التفاصيل","الكمية","السعر","المبلغ","الحالة","صاحب العهدة","ملاحظات","مستندات"];
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const rows=arr.map(e=>{const[a,b]=describe(e);return [e.date,TYPES[e.type].name,a,e.type==="expense"?e.desc:(e.type==="advance"?"":e.person||""),e.qty??"",e.price??"",e.amount,STATUS[statusOf(e)],personName(e.uid),e.note||"",(e.docs||[]).length]});
-  const csv="﻿"+[cols,...rows].map(r=>r.map(q).join(",")).join("\r\n");
-  try{ await dl.save({filename:"ingaz-motors-"+S.rep.from+"_"+S.rep.to+".csv",data:csv}); }catch(e){}
+  await saveXlsx(dl,"ingaz-motors-"+S.rep.from+"_"+S.rep.to,[cols,...rows],{sheet:"الحركات"});
 }
 
 /* ---------- showroom (cars for sale) ---------- */
@@ -1175,7 +1174,7 @@ async function exportPartners(rows){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const out=[["الشريك","المطلوب سداده","المسدد","له/عليه من السداد","نصيبه من الإيراد","مسحوب/معاد استثماره","صافي المستحق"],...rows.map(([n,t])=>[n,t.cost,t.paid,t.paid-t.cost,t.revenue,t.taken,t.due].map(x=>typeof x==="number"?x.toFixed(2):x))];
-  try{ await dl.save({filename:"partners-"+today()+".csv",data:"\ufeff"+out.map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
+  await saveXlsx(dl,"partners-"+today(),out,{sheet:"الشركاء"});
 }
 /* ---------- statements (كشوفات الحساب) — accounts manager + chairman ---------- */
 const nf=v=>fmt(v).replace(/\.00$/,"");
@@ -1190,11 +1189,46 @@ const curSum=(eg,sar,usd)=>[{l:"حساب جنيه",v:eg||0,c:"#C9822B"},{l:"حس
 const sideOf=v=>Math.abs(v)<0.005?"":v>0?"مدين":"دائن";
 const sumBox=S_=>h("div",{class:"kpis",style:"margin:8px 0"},S_.map(x=>kpi(x.l+(sideOf(x.v)?" — "+sideOf(x.v):""),Math.abs(x.v),x.v<0?"var(--bad)":x.c)));
 const fxTot=rows=>{const t={SAR:0,USD:0,AED:0};for(const r of rows){ if(fxU(r)) t[r.u]+=r.x*((+r.a||0)?1:-1); }return t;};
+/* real Excel files (.xlsx): a right-to-left sheet with a bold header row, filter buttons and real numbers — built here with no library */
+const CRCT=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+const crc32=b=>{let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRCT[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+function zipStore(files){ // [{name,data:string}] → Blob, stored (no compression)
+  const enc=new TextEncoder(), parts=[], cen=[]; let off=0;
+  for(const f of files){ const nm=enc.encode(f.name), d=enc.encode(f.data), crc=crc32(d), lh=new DataView(new ArrayBuffer(30));
+    lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint32(14,crc,true);lh.setUint32(18,d.length,true);lh.setUint32(22,d.length,true);lh.setUint16(26,nm.length,true);
+    parts.push(lh.buffer,nm,d); const ch=new DataView(new ArrayBuffer(46));
+    ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint32(16,crc,true);ch.setUint32(20,d.length,true);ch.setUint32(24,d.length,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+    cen.push(ch.buffer,nm); off+=30+nm.length+d.length; }
+  const cl=cen.reduce((t,x)=>t+(x.byteLength||x.length),0), e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cl,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,e.buffer],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+}
+function xlsxBlob(rows,o={}){ // rows: arrays of cells · o.head = index of the header row (default 0) · o.sheet = sheet name
+  const hd=o.head==null?0:o.head, x=v=>String(v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,"");
+  const col=i=>{let s="";i++;while(i){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=(i-m-1)/26;}return s;};
+  const isNum=v=>typeof v==="number"?isFinite(v):(typeof v==="string"&&/^-?\d+(\.\d+)?$/.test(v.trim())&&!/^0\d/.test(v.trim())&&v.trim().length<16);
+  const W=Math.max(1,...rows.map(r=>r.length)), wd=Array(W).fill(8);
+  const body=rows.map((r,ri)=>"<row r=\""+(ri+1)+"\">"+r.map((v,ci)=>{ if(v==null||v==="") return ""; const ref=col(ci)+(ri+1), sh=ri===hd;
+      wd[ci]=Math.min(60,Math.max(wd[ci],String(typeof v==="number"?v.toFixed(2):v).length+2));
+      if(!sh&&isNum(v)){ const n=+v; return "<c r=\""+ref+"\" s=\""+(Number.isInteger(n)&&Math.abs(n)<1e15&&!/\./.test(String(v))?2:3)+"\"><v>"+n+"</v></c>"; }
+      return "<c r=\""+ref+"\" t=\"inlineStr\""+(sh?" s=\"1\"":"")+"><is><t xml:space=\"preserve\">"+x(v)+"</t></is></c>"; }).join("")+"</row>").join("");
+  const last=rows.length, af=last>hd+1?"<autoFilter ref=\"A"+(hd+1)+":"+col(W-1)+last+"\"/>":"";
+  const sheet="<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView workbookViewId=\"0\" rightToLeft=\"1\"><pane ySplit=\""+(hd+1)+"\" topLeftCell=\"A"+(hd+2)+"\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols>"+wd.map((w,i)=>"<col min=\""+(i+1)+"\" max=\""+(i+1)+"\" width=\""+w+"\" customWidth=\"1\"/>").join("")+"</cols><sheetData>"+body+"</sheetData>"+af+"</worksheet>";
+  const nm=x(String(o.sheet||"Sheet1").replace(/[\\\/?*\[\]:]/g," ").slice(0,31));
+  return zipStore([
+    {name:"[Content_Types].xml",data:"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>"},
+    {name:"_rels/.rels",data:"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"},
+    {name:"xl/workbook.xml",data:"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\""+nm+"\" sheetId=\"1\" r:id=\"rId1\"/></sheets>"+(af?"<definedNames><definedName name=\"_xlnm._FilterDatabase\" localSheetId=\"0\" hidden=\"1\">'"+nm.replace(/'/g,"''")+"'!$A$"+(hd+1)+":$"+col(W-1)+"$"+last+"</definedName></definedNames>":"")+"</workbook>"},
+    {name:"xl/_rels/workbook.xml.rels",data:"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"},
+    {name:"xl/worksheets/sheet1.xml",data:sheet},
+    {name:"xl/styles.xml",data:"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00\"/></numFmts><fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><color rgb=\"FFFFFFFF\"/><name val=\"Calibri\"/></font></fonts><fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF1F5C45\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style=\"thin\"><color rgb=\"FFBFBFBF\"/></left><right style=\"thin\"><color rgb=\"FFBFBFBF\"/></right><top style=\"thin\"><color rgb=\"FFBFBFBF\"/></top><bottom style=\"thin\"><color rgb=\"FFBFBFBF\"/></bottom><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"4\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf><xf numFmtId=\"3\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"}]);
+}
+async function saveXlsx(dl,name,rows,o){ try{ await dl.save({filename:name+".xlsx",data:xlsxBlob(rows,o)}); }catch(e){} }
 async function stmtCsv(name,cols,rows,o={}){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
   const out=[...(o.summary?[["ملخص الحساب"],...o.summary.map(x=>[x.l,(+x.v||0).toFixed(2),sideOf(x.v)]),[]]:[]),cols.map(c=>c.l),...rows.map(r=>cols.map(c=>{const v=c.v(r);return c.n&&v!==""&&v!=null?(+v||0):v}))];
-  try{ await dl.save({filename:name+"-"+today()+".csv",data:"﻿"+out.map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
+  await saveXlsx(dl,name+"-"+today(),out,{head:o.summary?o.summary.length+2:0,sheet:name});
 }
 /* PDF export: each page is drawn as an image so Arabic text renders exactly as on screen */
 let PDFLIB=null;
@@ -1524,7 +1558,7 @@ function finPdfBtn(name,title,cols,rows){ // financial statement rows {t,cells} 
 async function finCsv(name,cols,rows){
   const dl=await window.claude?.use?.("downloads"); if(!dl){toast("التنزيل مش متاح هنا");return;}
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  try{ await dl.save({filename:name+"-"+S.finR.to+".csv",data:"﻿"+[cols,...rows.map(r=>r.map(v=>typeof v==="number"?v.toFixed(2):v))].map(r=>r.map(q).join(",")).join("\r\n")}); }catch(e){}
+  await saveXlsx(dl,name+"-"+S.finR.to,[cols,...rows.map(r=>r.map(v=>typeof v==="number"?Math.round(v*100)/100:v))],{sheet:name});
 }
 /* ---------- مسحوبات واستثمارات: installment schedules kept on the ledger docs (ledger.plan) ---------- */
 const PLAN_KINDS=[["draw","مسحوبات م. أسامة فتوح (وحدات شخصية)","#9C4E4E"],["invest","استثمارات أخرى","#2F5D8A"]];
