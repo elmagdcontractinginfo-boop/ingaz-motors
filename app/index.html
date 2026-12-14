@@ -334,7 +334,7 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   }else{
     db.collection("approvals").where("uid","==",S.uid).onSnapshot(s=>{S.approvals=new Map(s.docs.map(d=>[d.id,d.data()]));refresh()},err);
   }
-  db.collection("cars").onSnapshot(s=>{S.cars=new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]));refresh()},err);
+  db.collection("cars").onSnapshot(s=>{S.cars=new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]));S.carsReady=true;refresh();if(S.fin&&S.fin.rows) carSync();},err);
   if(S.canEdit){
     db.collection("carcosts").onSnapshot(s=>{S.carCosts=new Map(s.docs.map(d=>[d.id,d.data()]));refresh()},err);
     db.collection("staff").onSnapshot(s=>{S.staff=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(a.order||0)-(b.order||0));refresh()},err);
@@ -961,8 +961,57 @@ function carGL(){
     m.set(code,o); }
   CARGL={rows:F.rows,coa:S.coa.size,m}; return m;
 }
-const carG=c=>{const m=carGL();return (m&&c.code&&m.get(String(c.code)))||null;};
+// a showroom card can follow other codes in the input file (glCodes) when the file numbered the car differently
+const carKs=c=>(Array.isArray(c.glCodes)&&c.glCodes.length?c.glCodes:[c.code]).filter(Boolean).map(String);
+function carGO(c,gm){ gm=gm||carGL(); if(!gm) return null; const os=carKs(c).map(k=>gm.get(k)).filter(Boolean); if(os.length<2) return os[0]||null;
+  const o={code:os[0].code,buy:0,exp:0,sale:0,cogs:0,got:0,eq:false,lines:[],all:[]}; for(const x of os){ for(const k of ["buy","exp","sale","cogs","got"]) o[k]+=x[k]||0; o.eq=o.eq||x.eq; o.lines.push(...x.lines); o.all.push(...x.all); } return o; }
+const carG=c=>carGO(c);
 const carExpF=c=>{const o=carG(c);return o?o.exp:0;};
+// every car in the input file (bought or sold) gets a card in the showroom: missing cards are added, and a sale or deposit in the file moves the card on
+const nDig=s=>String(s==null?"":s).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d)).trim();
+const carTok=s=>new Set(String(s||"").toLowerCase().replace(/[أإآ]/g,"ا").replace(/ى/g,"ي").replace(/ة/g,"ه").split(/[\s.\-]+/).filter(x=>x.length>1));
+function carSame(c,f){ const a=carTok(c.make),b=carTok(f.make); let k=0; for(const x of a) if(b.has(x)) k++;
+  return k>1||(k>0&&(nDig(c.year)===nDig(f.year)||finNorm(c.color)===finNorm(f.color))); }
+function carGLst(o){ // sold: a sale booked, or the money in covers the purchase; reserved: money came in on the car and was not paid back after
+  const inv=o.all.filter(r=>/^1614/.test(r.c)&&!/تكلف[هة] مبيعات/.test(r.k||"")).sort((a,b)=>a.d.localeCompare(b.d)), last=inv[inv.length-1], lastIn=!!(last&&(+last.b||0)>0);
+  const words=inv.some(r=>(+r.b||0)>0&&/اتباع|من بيع|تقفيل (حساب )?مشتر/.test(r.s||""));
+  if(o.sale>0||words||(o.buy>0&&lastIn&&o.got>=o.buy*0.95)) return "sold"; if(lastIn&&o.got>0) return "reserved"; return "available"; }
+function carSyncPlan(){
+  const gm=carGL(), F=S.fin; if(!gm||!F||!F.names) return null; const N=F.names, add=[], upd=[], conf=[];
+  const byK=new Map(); for(const c of S.cars.values()) for(const k of carKs(c)) byK.set(k,c);
+  for(const o of gm.values()){ if(excIs(o)) continue; const f=N[o.code]; if(!f||/حفار/.test(f.make||"")) continue;
+    if(!(o.buy||o.got||o.sale)) continue; const st=carGLst(o), c=byK.get(o.code);
+    if(c){ if(!(Array.isArray(c.glCodes)&&c.glCodes.length)&&!carSame(c,f)){ conf.push({o,f,c}); continue; }
+      const rank={available:0,reserved:1,sold:2}, cur=c.status||"available";
+      if(rank[st]>rank[cur]){ const d={status:st}; if(st==="sold"){ d.place="تم البيع"; if(!c.soldDate) d.soldDate=o.all.reduce((m,r)=>r.d>m?r.d:m,""); if(!+c.soldPrice) d.soldPrice=o.sale||o.got||0; } upd.push({c,d,o}); }
+      continue; }
+    if(S.cars.has(o.code)){ conf.push({o,f,c:S.cars.get(o.code)}); continue; }
+    const last=o.all.reduce((m,r)=>r.d>m?r.d:m,"");
+    const d={code:o.code,make:f.make||"",color:f.color||"",year:nDig(f.year),source:f.src||"",cond:"مستعمل",qty:1,status:st,place:st==="sold"?"تم البيع":"بالمعرض",note:"اتضافت تلقائي من ملف الإدخال",auto:true};
+    if(st==="sold"){ d.soldDate=last; d.soldPrice=o.sale||o.got||0; }
+    add.push({id:o.code,d,buy:Math.round((o.buy+o.exp)*100)/100,o}); }
+  return {add,upd,conf};
+}
+let CARSYNC=0;
+async function carSync(){
+  if(!carPriv()||!S.carsReady||!S.cars.size||!S.coa.size||CARSYNC===S.fin) return; const P=carSyncPlan(); if(!P) return; CARSYNC=S.fin; S.carConf=P.conf;
+  if(S.carSyncDry){ S.carSyncLast=P; return; }
+  let n=0; const at=new Date().toISOString();
+  try{
+    for(const a of P.add){ await S.db.doc("cars/"+a.id).set({...a.d,updatedAt:at,updatedBy:S.uid}); if(a.buy) await S.db.doc("carcosts/"+a.id).set({buy:a.buy,updatedAt:at,updatedBy:S.uid}); n++; }
+    for(const u of P.upd){ await S.db.doc("cars/"+u.c.id).set({...u.d,updatedAt:at,updatedBy:S.uid},{merge:true}); n++; }
+    const L=lists(), labs=P.add.map(a=>carLabel(a.d)).filter(l=>l&&!L.equipment.includes(l));
+    if(labs.length&&can("admin")) await S.db.doc("config/settings").set({...(S.settings||{}),equipment:[...L.equipment,...labs]});
+  }catch(e){}
+  if(n) toast("المعرض اتحدّث من ملف الإدخال: "+P.add.length+" عربية جديدة و"+P.upd.length+" حالة اتغيرت");
+  render();
+}
+function carConfCard(){
+  const L=S.carConf||[]; if(!carPriv()||!L.length) return null;
+  return h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700;color:var(--warn)"},"⚠️ "+L.length+" كود في ملف الإدخال متعارض مع المعرض"),
+    h("p",{class:"muted"},"الكود ده في الملف لعربية، وفي المعرض لعربية تانية، فما اتضافش ولا اتغير حاجة. صلّح الكود في الملف أو في المعرض."),
+    stmtTable([{l:"الكود",v:x=>x.o.code},{l:"في ملف الإدخال",v:x=>[x.f.make,x.f.color,nDig(x.f.year)].filter(Boolean).join(" ")},{l:"في المعرض",v:x=>carTitle(x.c)+" ("+(CAR_ST[x.c.status]||x.c.status||"")+")"},{l:"شراء (الملف)",n:1,v:x=>x.o.buy},{l:"بيع / مقبوض (الملف)",n:1,v:x=>x.o.sale||x.o.got}],L,true));
+}
 function viewCars(){
   const tabs=carPriv()?h("div",{class:"seg",style:"margin-bottom:12px"},[["cars","عربيات المعرض"],["partners","حفارات الشراكة 🔒"],["nocar","⚠️ تكاليف من غير عربية"+(()=>{const R=ncRows();return R?" ("+R.filter(r=>!r.pf).length+")":"";})()]].map(([k,l])=>h("button",{type:"button",class:"btn sm "+(S.carTab===k?"on":"ghost"),onclick:()=>{if(k==="partners"){S.excTab="pedit";go("exc");return;}if(k==="nocar"){go("nocar");return;}S.carTab=k;S.carEdit=null;S.pForm=null;render()}},l))):null;
   return [tabs,...viewCarsList()];
@@ -983,6 +1032,8 @@ function viewCarsList(){
       missing?h("p",{class:"muted",style:"color:var(--warn)"},missing+" عربية مباعة من غير سعر شراء — الربح مش دقيق لحد ما يتكتب."):null,
       h("button",{class:"btn sm ghost",onclick:()=>{S.carSt="sold";render()}},"اعرض المباعة")));
   }
+  if(carPriv()){ if(!S.fin) carGL(); else if(S.fin.rows) setTimeout(carSync,0); }
+  const cc=carConfCard(); if(cc) out.push(cc);
   if(S.carEdit) out.push(carForm(S.carEdit));
   else if(carCan()) out.push(h("button",{class:"btn gold",onclick:()=>{S.carEdit={status:"available"};render()}},"+ إضافة عربية"));
   out.push(h("div",{class:"card"},h("div",{class:"row"},
@@ -1265,7 +1316,8 @@ async function finLoad(){
     const ap=(await S.db.collection("fin").get()).docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
     let ini=[]; try{ ini=(((await S.db.doc("gl/ini").get()).data())||{}).rows||[]; }catch(e){}
     let fix=[]; try{ fix=(((await S.db.doc("gl/carfix").get()).data())||{}).rows||[]; }catch(e){}
-    S.fin={meta:m,rows,ap,ini,fix}; ncApply(); }
+    let names={}; try{ names=(((await S.db.doc("gl/carnames").get()).data())||{}).cars||{}; }catch(e){}
+    S.fin={meta:m,rows,ap,ini,fix,names}; ncApply(); setTimeout(carSync,0); }
   catch(e){ S.fin={err:true}; }
   render();
 }
@@ -1906,8 +1958,8 @@ function iniPeople(){ // one line per initiative owner: from the input file's no
     if(/^1614/.test(r.c)){ if(v>0) o.buy+=v; }
     else if(!finIsBS(a)){ const sec=finSec(a); if(finRev(sec)) o.sale-=v; else if(sec!=="2") o.exp+=v; }
     if(!(r.fx&&FXN[r.cur])) o.acct+=v; } // حساب جنيه = كل سطور الجنيه في كشف المبادرة · سطر الريال/الدولار في حساب عملته بس
-  for(const c of iniCars()){ const n=String(c.note||"").replace(/^.*?مبادر[ةه]\s*/,"").trim()||c.code; let o=[...P.values()].find(x=>x.codes.has(String(c.code)))||get(n); o.codes.add(String(c.code)); o.car=c; }
-  for(const o of P.values()){ if(!o.car) o.car=[...S.cars.values()].find(c=>o.codes.has(String(c.code)))||null;
+  for(const c of iniCars()){ const n=String(c.note||"").replace(/^.*?مبادر[ةه]\s*/,"").trim()||c.code; let o=[...P.values()].find(x=>carKs(c).some(k=>x.codes.has(k)))||get(n); o.codes.add(String(c.code)); o.car=c; }
+  for(const o of P.values()){ if(!o.car) o.car=[...S.cars.values()].find(c=>carKs(c).some(k=>o.codes.has(k)))||null;
     const c=o.car; o.carName=c?carTitle(c):[...o.cars][0]||""; o.status=c?(CAR_ST[c.status]||c.status||""):(o.st||(o.sale?"اتباعت":"—"));
     o.sold=c?c.status==="sold":(o.sale>0||/بيع/.test(o.st)); o.buyK=c?carBuy(c):0; o.saleK=c&&c.status==="sold"?(+c.soldPrice||+c.price||0):0;
     o.profit=o.sale?o.sale-o.buy-o.exp:0; }
@@ -1945,14 +1997,14 @@ function viewIni(){
     A&&A.length?h("details",{class:"card"},h("summary",{style:"cursor:pointer;font-weight:700"},"حسابات المبادرات في الشجرة"),stmtTable(acols,A,true)):null];
 }
 function carGLCards(rows,gm){ // sold cars vs the input file: purchase price, sale and the expenses booked on each car
-  const sale=c=>+c.soldPrice||+c.price||0, G=c=>gm.get(String(c.code||""))||{buy:0,exp:0,sale:0,cogs:0,lines:[]};
+  const sale=c=>+c.soldPrice||+c.price||0, G=c=>carGO(c,gm)||{buy:0,exp:0,sale:0,cogs:0,got:0,lines:[]};
   // the showroom purchase price already holds the car's expenses, so it is compared with purchase + expenses from the file
   const bF=c=>(G(c).buy-G(c).got)||G(c).cogs, tF=c=>bF(c)+G(c).exp, dB=c=>carBuy(c)-tF(c), dS=c=>sale(c)-G(c).sale, red=f=>c=>Math.abs(f(c))>=1?"color:var(--bad);font-weight:700":"";
   const cols=[{l:"الكود",v:c=>c.code||""},{l:"العربية",v:c=>carTitle(c)},{l:"سعر الشراء (الكشف)",n:1,v:carBuy},{l:"الشراء (الملف)",n:1,v:bF},{l:"مصروفات عليها (الملف)",n:1,v:c=>G(c).exp},{l:"الشراء + المصروفات (الملف)",n:1,v:tF},{l:"فرق التكلفة",n:1,v:dB,s:red(dB)},
     {l:"سعر البيع (الكشف)",n:1,v:sale},{l:"البيع (الملف)",n:1,v:c=>G(c).sale},{l:"فرق البيع",n:1,v:dS,s:red(dS)},
     {l:"الربح حسب الملف",n:1,v:c=>G(c).sale-bF(c)-G(c).exp,s:c=>G(c).sale-bF(c)-G(c).exp<0?"color:var(--bad);font-weight:800":"font-weight:800"}];
-  const nB=rows.filter(c=>Math.abs(dB(c))>=1).length, nS=rows.filter(c=>Math.abs(dS(c))>=1).length, nX=rows.filter(c=>!gm.has(String(c.code||""))).length;
-  const codes=new Set([...S.cars.values()].map(c=>String(c.code||""))), orphan=[...gm.values()].filter(o=>!codes.has(o.code)&&!excIs(o)&&(o.exp||o.buy||o.sale)).sort((a,b)=>a.code.localeCompare(b.code));
+  const nB=rows.filter(c=>Math.abs(dB(c))>=1).length, nS=rows.filter(c=>Math.abs(dS(c))>=1).length, nX=rows.filter(c=>!carGO(c,gm)).length;
+  const codes=new Set([...S.cars.values()].flatMap(carKs)), orphan=[...gm.values()].filter(o=>!codes.has(o.code)&&!excIs(o)&&(o.exp||o.buy||o.sale)).sort((a,b)=>a.code.localeCompare(b.code));
   const ocols=[{l:"الكود",v:o=>o.code},{l:"اسم الحساب",v:o=>finAcct(o.code).name||""},{l:"شراء",n:1,v:o=>(o.buy-o.got)||o.cogs},{l:"مصروفات",n:1,v:o=>o.exp},{l:"بيع",n:1,v:o=>o.sale}];
   const S2=S.carGLsel&&rows.some(c=>c.code===S.carGLsel)?S.carGLsel:((rows.find(c=>G(c).lines.length)||{}).code||"");
   const sel=rows.find(c=>c.code===S2), L=sel?G(sel).lines.slice().sort((a,b)=>a.d.localeCompare(b.d)):[];
