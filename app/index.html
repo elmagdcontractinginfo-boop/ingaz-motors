@@ -978,7 +978,7 @@ function carGLst(o){ // sold: a sale booked, or the money in covers the purchase
 function carSyncPlan(){
   const gm=carGL(), F=S.fin; if(!gm||!F||!F.names) return null; const N=F.names, add=[], upd=[], conf=[];
   const byK=new Map(); for(const c of S.cars.values()) for(const k of carKs(c)) byK.set(k,c);
-  for(const o of gm.values()){ if(excIs(o)) continue; const f=N[o.code]; if(!f||/حفار/.test(f.make||"")) continue;
+  for(const o of gm.values()){ if(excIs(o)||(F.skip&&F.skip.has(o.code))) continue; const f=N[o.code]; if(!f||/حفار/.test(f.make||"")) continue;
     if(!(o.buy||o.got||o.sale)) continue; const st=carGLst(o), c=byK.get(o.code);
     if(c){ if(!(Array.isArray(c.glCodes)&&c.glCodes.length)&&!carSame(c,f)){ conf.push({o,f,c}); continue; }
       const rank={available:0,reserved:1,sold:2}, cur=c.status||"available";
@@ -1080,7 +1080,7 @@ function carForm(c){
     I("c-note","ملاحظات",c.note));
   const sr=f.querySelector("#c-soldrow"),stS=f.querySelector("#c-status"); const tog=()=>sr.hidden=stS.value!=="sold"; stS.addEventListener("change",tog); tog();
   f.append(h("div",{class:"acts"},h("button",{class:"btn",type:"submit"},c.id?"حفظ":"إضافة للمعرض"),h("button",{class:"btn ghost",type:"button",onclick:()=>{S.carEdit=null;render()}},"إلغاء"),
-    c.id&&can("admin")?confirmBtn("مسح","متأكد؟ امسحها من المعرض",async()=>{try{await S.db.doc("cars/"+c.id).delete();S.carEdit=null;toast("اتمسحت");render()}catch(e){toast("المسح ما نجحش")}}):null));
+    c.id&&can("admin")?confirmBtn("مسح","متأكد؟ امسحها من المعرض",async()=>{try{await S.db.doc("cars/"+c.id).delete(); try{ const cn=(await S.db.doc("gl/carnames").get()).data()||{}; await S.db.doc("gl/carnames").set({skip:[...new Set([...(cn.skip||[]),...carKs(c)])]},{merge:true}); }catch(x){} if(S.fin&&S.fin.skip) carKs(c).forEach(k=>S.fin.skip.add(k));S.carEdit=null;toast("اتمسحت");render()}catch(e){toast("المسح ما نجحش")}}):null));
   f.addEventListener("submit",async ev=>{ev.preventDefault();const g=id=>f.querySelector("#"+id).value.trim();
     const d={...c,code:g("c-code"),make:g("c-make"),year:g("c-year"),color:g("c-color"),origin:g("c-origin"),trim:g("c-trim"),source:g("c-source"),cond:g("c-cond"),km:g("c-km"),place:g("c-place"),
       price:+g("c-price")||0,qty:+g("c-qty")||1,status:g("c-status"),note:g("c-note")};
@@ -1350,8 +1350,8 @@ async function finLoad(){
     const ap=(await S.db.collection("fin").get()).docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
     let ini=[]; try{ ini=(((await S.db.doc("gl/ini").get()).data())||{}).rows||[]; }catch(e){}
     let fix=[]; try{ fix=(((await S.db.doc("gl/carfix").get()).data())||{}).rows||[]; }catch(e){}
-    let names={}; try{ names=(((await S.db.doc("gl/carnames").get()).data())||{}).cars||{}; }catch(e){}
-    S.fin={meta:m,rows,ap,ini,fix,names}; ncApply(); setTimeout(carSync,0); }
+    let names={}, skip=[]; try{ const cn=(await S.db.doc("gl/carnames").get()).data()||{}; names=cn.cars||{}; skip=cn.skip||[]; }catch(e){}
+    S.fin={meta:m,rows,ap,ini,fix,names,skip:new Set(skip)}; ncApply(); setTimeout(carSync,0); }
   catch(e){ S.fin={err:true}; }
   render();
 }
