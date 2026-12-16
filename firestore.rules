@@ -1,57 +1,110 @@
 rules_version = '2';
-// قواعد حماية بيانات إنجاز موتورز — نفس صلاحيات النسخة القديمة
+// قواعد حماية بيانات إنجاز موتورز (دفعة الأمان 16/12/2026)
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
     function me() { return request.auth.token.email.lower(); }
     function accessPath() { return /databases/$(database)/documents/config/access; }
+    function rolesPath() { return /databases/$(database)/documents/config/roles; }
     function access() { return get(accessPath()).data; }
     function isOwner() { return signedIn() && exists(accessPath()) && me() == access().owner; }
+    // company account + managers
     function isAdmin() { return isOwner() || (signedIn() && exists(accessPath()) && me() in access().admins); }
-    function isMember() {
-      return isAdmin() || (signedIn() && exists(/databases/$(database)/documents/config/roles)
-        && me() in get(/databases/$(database)/documents/config/roles).data.users);
-    }
+    function inRoles() { return signedIn() && exists(rolesPath()) && me() in get(rolesPath()).data.users; }
+    function isMember() { return isAdmin() || inRoles(); }
+    // the ADMIN role only: adds people, changes roles and permissions
+    function isRoleAdmin() { return isOwner() || (isAdmin() && inRoles() && get(rolesPath()).data.users[me()].role == "ADMIN"); }
 
     // first sign-in claims ownership; afterwards only the owner changes who is an admin
     match /config/access {
-      allow read: if signedIn();
+      allow read: if signedIn() && (!exists(accessPath()) || isMember());
       allow create: if signedIn() && !exists(accessPath()) && request.resource.data.owner == me();
       allow update, delete: if isOwner();
     }
     match /config/{doc} {
-      allow read: if signedIn();
-      allow write: if isAdmin() && doc != "access";
+      allow read: if doc != "access" && isMember();
+      allow write: if (doc != "access" && doc != "roles" && isAdmin()) || (doc == "roles" && isRoleAdmin());
     }
     match /profiles/{id} {
-      allow read: if signedIn();
-      allow write: if signedIn() && id == me();
+      allow read: if isAdmin() || (signedIn() && id == me());
+      allow create, update: if signedIn() && id == me() && request.resource.data.email == me();
     }
     match /members/{id} {
-      allow read, write: if isAdmin() || (signedIn() && id == me());
+      allow read: if isAdmin() || (signedIn() && id == me());
+      allow create, update: if isRoleAdmin() || (signedIn() && id == me() && request.resource.data.uid == me()
+        && request.resource.data.keys().hasOnly(["uid", "joinedAt", "claimName", "claimAt"]));
+      allow delete: if isRoleAdmin();
     }
-    match /entries/{uid} {
-      allow read, write: if isAdmin() || (signedIn() && uid == me());
-      match /items/{item} {
-        allow read, write: if isAdmin() || (signedIn() && uid == me());
-      }
+    match /staff/{id} {
+      allow read: if isAdmin();
+      allow write: if isRoleAdmin();
     }
+
+    function approvalPath(uid, item) { return /databases/$(database)/documents/approvals/$(uid + "_" + item); }
+    // reviewed or approved, and not edited since: the record is closed until management reopens it
+    function decided(uid, item) {
+      return exists(approvalPath(uid, item))
+        && get(approvalPath(uid, item)).data.status in ["reviewed", "approved"]
+        && !(resource.data.get("updatedAt", "") > get(approvalPath(uid, item)).data.get("at", ""));
+    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function recorder(d) { return d.get("createdBy", d.uid); }
+    // confirming or disputing a custody receipt stays possible after the approval; documents can only be added
+    function receiptOnly(keys) {
+      return changed().hasOnly(keys)
+        && (!changed().hasAny(["docs"]) || request.resource.data.docs.hasAll(resource.data.get("docs", [])));
+    }
+    function sameOrCleared(k) { return request.resource.data.get(k, null) == null || request.resource.data.get(k, null) == resource.data.get(k, null); }
+
+    match /entries/{uid}/items/{item} {
+      allow read: if isAdmin() || (signedIn() && uid == me());
+      allow create: if isAdmin() || (isMember() && uid == me()
+        && request.resource.data.uid == me() && request.resource.data.createdBy == me()
+        && request.resource.data.type in ["expense", "revenue", "custody", "advance", "fuel", "oil"]
+        && request.resource.data.get("okAt", null) == null);
+      allow update: if
+        (isAdmin() && (!decided(uid, item) || receiptOnly(["ackAt", "ackBy", "okAt", "okBy", "disputeAt", "disputeNote", "docs"])))
+        || (isMember() && uid == me() && receiptOnly(["ackAt", "ackBy", "disputeAt", "disputeNote", "docs"]))
+        || (isMember() && uid == me() && recorder(resource.data) == me() && !decided(uid, item)
+          && request.resource.data.uid == me() && request.resource.data.createdBy == me()
+          && request.resource.data.type in ["expense", "revenue", "custody", "advance", "fuel", "oil"]
+          && sameOrCleared("okAt") && sameOrCleared("okBy"));
+      allow delete: if isAdmin() || (isMember() && uid == me() && recorder(resource.data) == me() && !decided(uid, item));
+    }
+
     match /approvals/{id} {
-      allow read: if isMember();
-      allow write: if isAdmin();
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == me());
+      // whoever recorded it can't review or approve it
+      allow create, update: if isAdmin() && request.resource.data.by == me()
+        && id == request.resource.data.uid + "_" + request.resource.data.entryId
+        && (!(request.resource.data.status in ["reviewed", "approved"])
+          || recorder(get(/databases/$(database)/documents/entries/$(request.resource.data.uid)/items/$(request.resource.data.entryId)).data) != me());
+      allow delete: if isAdmin();
     }
     match /cars/{id} {
       allow read: if isMember();
       allow write: if isAdmin();
     }
+
+    // documents: <id> describes the file, <id>_<n> are its parts
+    function blobMeta(id) { return get(/databases/$(database)/documents/blobs/$(id.split("_")[0])).data; }
+    function blobTypeOk(t) {
+      return t in ["image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif", "image/bmp", "application/pdf"]
+        || (isAdmin() && t in ["application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
+    }
     match /blobs/{id} {
-      allow read: if isMember();
-      allow create: if isMember();
-      allow update, delete: if isAdmin();
+      allow get: if isAdmin() || (isMember() && (blobMeta(id).by == me() || blobMeta(id).get("for", "") == me()));
+      allow list: if isAdmin();
+      allow create: if isMember() && (
+        (id.matches("[0-9a-f]+") && request.resource.data.by == me() && blobTypeOk(request.resource.data.type)
+          && request.resource.data.keys().hasOnly(["type", "parts", "size", "by", "at"]))
+        || (id.matches("[0-9a-f]+_[0-9]+") && request.resource.data.keys().hasOnly(["d"]) && request.resource.data.d is string));
+      allow update: if isAdmin() && changed().hasOnly(["for"]);
+      allow delete: if isAdmin();
     }
     // accounts, ledgers, purchase prices, partnership: managers only
     match /{coll}/{id} {
-      allow read, write: if isAdmin() && coll in ["carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa", "gl", "fin"];
+      allow read, write: if isAdmin() && coll in ["carcosts", "pconf", "pexc", "plines", "ledgers", "lrows", "lchunks", "coa", "gl", "fin"];
     }
   }
 }
