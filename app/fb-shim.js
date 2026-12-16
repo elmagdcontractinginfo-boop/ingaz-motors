@@ -7,7 +7,8 @@
   if (!notConfigured) {
     app = firebase.initializeApp(cfg);
     fs = firebase.firestore();
-    try { fs.enablePersistence({ synchronizeTabs: true }).catch(function () {}); } catch (e) {}
+    // FB_PERSIST false = this browser can't keep unsent records on the device if the app is closed
+    try { fs.enablePersistence({ synchronizeTabs: true }).then(function () { window.FB_PERSIST = true; }, function () { window.FB_PERSIST = false; }); } catch (e) { window.FB_PERSIST = false; }
     auth = firebase.auth();
     st = true;
   }
@@ -171,11 +172,14 @@
   var assetsApi = {
     upload: async function (blob) {
       var id = rid();
-      if (blob.size > 4 * 1024 * 1024) throw new Error("الملف أكبر من 4 ميجا");
+      if (blob.size > 4 * 1024 * 1024) { var big = new Error("الملف أكبر من 4 ميجا"); big.code = "too_large"; throw big; }
       var b64 = await new Promise(function (r, j) { var f = new FileReader(); f.onload = function () { r(String(f.result).split(",")[1]); }; f.onerror = j; f.readAsDataURL(blob); });
-      var CH = 900000, n = Math.ceil(b64.length / CH);
-      for (var i = 0; i < n; i++) await fs.doc("blobs/" + id + "_" + i).set({ d: b64.slice(i * CH, (i + 1) * CH) });
-      await fs.doc("blobs/" + id).set({ type: blob.type || "application/octet-stream", parts: n, size: blob.size, by: emailId(ME), at: new Date().toISOString() });
+      var CH = 900000, n = Math.ceil(b64.length / CH), ws = [];
+      for (var i = 0; i < n; i++) ws.push(fs.doc("blobs/" + id + "_" + i).set({ d: b64.slice(i * CH, (i + 1) * CH) }));
+      ws.push(fs.doc("blobs/" + id).set({ type: blob.type || "application/octet-stream", parts: n, size: blob.size, by: emailId(ME), at: new Date().toISOString() }));
+      // offline, these writes wait on the device and go out when the connection is back, so don't block the form on them
+      var all = Promise.all(ws), queued = await Promise.race([all.then(function () { return false; }), new Promise(function (r) { setTimeout(function () { r(true); }, navigator.onLine ? 45000 : 300); })]);
+      if (queued) all.catch(function () { if (typeof window.toast === "function") window.toast("المستند ما اتبعتش — ارفعه تاني على الحركة"); });
       return { id: id, url: "/_blob/" + id, sizeBytes: blob.size, contentType: blob.type };
     }
   };

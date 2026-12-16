@@ -204,7 +204,7 @@ function h(tag,attrs,...kids){
   for(const c of kids.flat()){ if(c==null||c===false) continue; el.append(c.nodeType?c:document.createTextNode(String(c))); }
   return el;
 }
-function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,2600)}
+function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,Math.max(2600,String(msg).length*75))}
 
 /* ---------- state ---------- */
 const S={db:null,user:null,uid:null,isOwner:false,canEdit:false,canWrite:null,
@@ -273,7 +273,7 @@ function recvAlerts(){ const A={noAck:[],noSrc:[],dup:[],dispute:[]};
     else if(!e.okAt) (recvTwins(e).length?A.dup:A.noSrc).push(e); }
   for(const k in A) A[k].sort(byDate); return A; }
 const entryRef=e=>S.db.doc("entries/"+safeSeg(e.uid)+"/items/"+e.id);
-async function recvMark(e,patch,msg){ try{ await entryRef(e).update(patch); toast(msg); }catch(x){ toast("ما اتحفظش — جرّب تاني"); } }
+async function recvMark(e,patch,msg){ try{ const r=await sent(entryRef(e).update(patch)); toast(r==="ok"?msg:queuedMsg()); }catch(x){ toast("ما اتحفظش — جرّب تاني"); } }
 async function recvMerge(self,tr){ // the holder's record and management's transfer are the same money -> keep one
   try{ await entryRef(tr).update({ackAt:new Date().toISOString(),ackBy:self.uid,docs:[...(tr.docs||[]),...(self.docs||[])]}); await deleteEntry(self); toast("اتدمجوا — بقوا حركة واحدة"); }
   catch(x){ toast("الدمج ما نجحش"); } }
@@ -326,10 +326,11 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   const done=()=>{clearTimeout(timer);S.stale=false};
   db.doc("config/settings").onSnapshot(s=>{S.settings=s.exists?s.data():{};S.loaded.settings=true;if(!s.metadata.fromCache)done();refresh()},err);
   db.doc("config/coapick").onSnapshot(s=>{S.coapick=s.exists?s.data():null;
-    const sel=document.getElementById("f-acct"); if(S.view==="add"&&sel&&sel.options.length<2) render(); else refresh();},err);
+    const sel=document.getElementById("f-acct"); if(S.view==="add"&&sel&&sel.options.length<2&&!touched) render(); else refresh();},err);
   db.doc("config/roles").onSnapshot(s=>{S.roles=(s.exists&&s.data().users)||{};S.loaded.roles=true;if(!s.metadata.fromCache)done();onRoles();refresh()},err);
   if(S.canEdit){
-    db.collection("members").onSnapshot(s=>{S.members=s.docs.map(d=>d.data().uid).filter(Boolean);S.memberDocs=new Map(s.docs.map(d=>[d.data().uid,d.data()]));syncEntrySubs();loadNames();refresh()},err);
+    db.collection("members").onSnapshot(s=>{const ok=s.docs.filter(d=>d.data().uid&&safeSeg(d.data().uid)===d.id); // the doc id is the real account
+      S.members=ok.map(d=>d.data().uid);S.memberDocs=new Map(ok.map(d=>[d.data().uid,d.data()]));syncEntrySubs();loadNames();refresh()},err);
     db.collection("approvals").onSnapshot(s=>{S.approvals=new Map(s.docs.map(d=>[d.id,d.data()]));refresh()},err);
   }else{
     db.collection("approvals").where("uid","==",S.uid).onSnapshot(s=>{S.approvals=new Map(s.docs.map(d=>[d.id,d.data()]));refresh()},err);
@@ -355,9 +356,9 @@ function err(e){ if(e&&e.code==="revoked"){renderNoDb("تم إيقاف وصول�
 function onRoles(){ /* nothing extra; perms derive from S.roles */ }
 function watchEntries(uid){
   if(!uid||subs.has(uid)||subs.size>=58) return;
-  const un=S.db.collection("entries/"+safeSeg(uid)+"/items").onSnapshot(s=>{
+  const un=S.db.collection("entries/"+safeSeg(uid)+"/items").onSnapshot({includeMetadataChanges:uid===S.uid},s=>{
     for(const k of [...S.entries.keys()]) if(k.startsWith(uid+"|")) S.entries.delete(k);
-    for(const d of s.docs){const x=d.data();S.entries.set(uid+"|"+d.id,{...x,id:d.id,uid})}
+    for(const d of s.docs){const x=d.data();S.entries.set(uid+"|"+d.id,{...x,id:d.id,uid,unsent:!!(d.metadata&&d.metadata.hasPendingWrites)})}
     refresh();
   },err);
   subs.set(uid,un);
@@ -369,18 +370,31 @@ async function loadNames(){
 }
 
 /* ---------- writes ---------- */
+/* a write is kept on the device and sent when the connection is back, so its promise never settles offline: wait a little, then carry on */
+async function sent(p){
+  const r=await Promise.race([p.then(()=>"ok"),new Promise(ok=>setTimeout(()=>ok("queued"),navigator.onLine?10000:300))]);
+  if(r==="queued") p.catch(()=>toast("فيه حركة اتسجلت من غير نت وما اتقبلتش — راجع «الحركات» وسجّلها تاني"));
+  return r;
+}
+const queuedMsg=()=>window.FB_PERSIST===false?"النت فاصل أو بطيء — سيب البرنامج مفتوح لحد ما النت يرجع عشان الحركة تتبعت":"النت فاصل أو بطيء — الحركة اتحفظت على الجهاز وهتتبعت لوحدها، ما تسجلهاش تاني";
 async function saveEntry(data,editId,owner){
   const col=S.db.collection("entries/"+safeSeg(owner||S.uid)+"/items");
   try{
-    if(editId){ await col.doc(editId).set({...data,updatedAt:new Date().toISOString()}); toast("تم تعديل الحركة"); }
-    else{ await col.add({...data,createdAt:new Date().toISOString()}); toast("تم الحفظ وإرسالها للمراجعة"); }
+    let r;
+    if(editId){ // change only what the form holds; a receipt confirmation stays unless the money itself changed
+      const o=S.entries.get((owner||S.uid)+"|"+editId)||{}, d={...data,updatedAt:new Date().toISOString()};
+      if(o.amount!==data.amount||o.date!==data.date||o.kind!==data.kind) for(const k of ["ackAt","ackBy","okAt","okBy","disputeAt","disputeNote"]) if(o[k]!=null) d[k]=null;
+      r=await sent(col.doc(editId).update(d)); toast(r==="ok"?"تم تعديل الحركة":queuedMsg()); }
+    else{ r=await sent(col.add({...data,createdAt:new Date().toISOString()})); toast(r==="ok"?"تم الحفظ وإرسالها للمراجعة":queuedMsg()); }
     return true;
   }catch(e){ toast(e.code==="quota_exceeded"?"المساحة امتلت — كلم المدير":"الحفظ ما نجحش — اتأكد إن عندك صلاحية تسجيل"); return false; }
 }
 async function deleteEntry(e){
+  if(!navigator.onLine){ toast("المسح محتاج نت — جرّب لما النت يرجع"); return; }
   try{ await S.db.doc("entries/"+safeSeg(e.uid)+"/items/"+e.id).delete(); if(S.canEdit&&postedRows(e).length) await unpost(e); toast("اتمسحت الحركة"); }catch(x){ toast("المسح ما نجحش"); }
 }
 async function setApproval(e,status,note,quiet){
+  if(!navigator.onLine){ if(!quiet) toast("المراجعة والاعتماد محتاجين نت — جرّب لما النت يرجع"); return false; }
   const prev=approvalOf(e)||{}; const now=new Date().toISOString();
   const d={uid:e.uid,entryId:e.id,status,note:note||"",by:S.uid,at:now};
   if(status==="reviewed"){d.reviewedBy=S.uid;d.reviewedAt=now;}
@@ -396,14 +410,33 @@ async function setApproval(e,status,note,quiet){
 }
 
 /* ---------- render ---------- */
-function refresh(){
-  // data arrived: don't wipe a form someone is filling in
-  if(S.view==="add"||S.view==="jv"||(S.view==="coa"&&S.coaQ)||(S.view==="admin"&&S.adminDirty)||(S.view==="cars"&&(S.carEdit||S.pForm))){ renderHeader(); return; }
+let touched=false, late=false, ptr=false; // touched: something was typed or picked on this screen since it was drawn
+const held=()=>{ // someone is working on this screen: don't redraw it under them
+  const m=document.getElementById("main"), a=document.activeElement, form=m.querySelector("form");
+  if(S.view==="add"&&form&&(S.editing||touched)) return true;
+  if(S.view==="jv"||(S.view==="coa"&&S.coaQ)||(S.view==="admin"&&S.adminDirty)||(S.view==="cars"&&(S.carEdit||S.pForm))) return true;
+  if(S.lForm&&form&&touched) return true;
+  if(a&&m.contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)&&a.type!=="checkbox") return true;
+  return !!m.querySelector("[data-armed]")||[...m.querySelectorAll("[data-hold]")].some(x=>x.value!==x.getAttribute("data-hold"));
+};
+function refresh(){ // data arrived
+  if(held()){ late=true; renderHeader(); if(S.view==="add") renderNav(); return; }
   render();
 }
+const flushLate=()=>setTimeout(()=>{ if(late&&!ptr&&!held()) render(); },700);
+(()=>{ const m=document.getElementById("main");
+  for(const t of ["input","change"]) m.addEventListener(t,()=>{touched=true});
+  m.addEventListener("focusout",flushLate);
+  addEventListener("pointerdown",()=>{ptr=true},true); for(const t of ["pointerup","pointercancel"]) addEventListener(t,()=>{ptr=false;if(late) flushLate();},true);
+  const bar=h("div",{class:"notice",role:"status",style:"margin:10px auto 0;max-width:760px;font-weight:700;border-radius:10px",hidden:true});
+  m.before(bar);
+  const net=()=>{ bar.hidden=navigator.onLine; bar.textContent=window.FB_PERSIST===false?"📴 مفيش نت — سيب البرنامج مفتوح لحد ما النت يرجع عشان اللي سجلته يتبعت":"📴 مفيش نت — اللي بتسجله بيتحفظ على الجهاز وبيتبعت لوحده لما النت يرجع"; };
+  addEventListener("online",net); addEventListener("offline",net); net();
+})();
 function renderHeader(){ document.getElementById("whoName").textContent=personName(S.uid); document.getElementById("whoRole").textContent=roleName(S.uid); }
 function go(v){ S.view=v; S.adminDirty=false; if(v!=="add"){ S.editing=null; S.addSub=null; } try{location.hash=v}catch(e){} render(); window.scrollTo(0,0); }
 function render(){
+  touched=false; late=false;
   document.getElementById("whoName").textContent=personName(S.uid);
   document.getElementById("whoRole").textContent=roleName(S.uid);
   renderNav();
@@ -487,24 +520,26 @@ function renderNoDb(msg){
 /* ---------- home ---------- */
 function viewHome(){
   const out=[]; const perms=myPerms();
+  if(!perms.length&&!S.loaded.roles&&!S.regFail) return [h("p",{class:"empty"},"جاري التحميل…")];
   if(!perms.length){
     if(S.regFail||S.canWrite===false){
       out.push(h("div",{class:"card"},h("h2",{},"أهلاً بيك"),h("p",{},"التطبيق اتفتح، بس حسابك محتاج صلاحية أعلى عشان تقدر تسجّل."),
         h("div",{class:"notice bad"},"كلّم الإدارة تفعّل حسابك، وبعدين اقفل البرنامج وافتحه تاني.")));
       return out;
     }
-    const taken=new Set(Object.values(S.roles).map(r=>r&&r.label).filter(Boolean));
-    const names=(S.staff||[]).filter(x=>!taken.has(x.name));
+
     if(S.myClaim){
       out.push(h("div",{class:"card"},h("h2",{},"أهلاً "+S.myClaim),h("p",{},"طلبك اتبعت للمدير. أول ما يوافق، التطبيق هيفتحلك لوحده — مش محتاج تعمل حاجة."),
-        h("button",{class:"btn sm ghost",onclick:()=>{S.myClaim=null;render()}},"اخترت اسم غلط؟ غيّره")));
+        h("button",{class:"btn sm ghost",onclick:()=>{S.myClaim=null;render()}},"كتبت اسم غلط؟ غيّره")));
       return out;
     }
-    const pick=h("select",{id:"claim"},h("option",{value:""},"اختار اسمك…"),names.map(x=>h("option",{value:x.name},x.name)));
-    out.push(h("div",{class:"card"},h("h2",{},"أهلاً بيك"),h("p",{},"اختار اسمك واضغط «ابعت»، والمدير هيفعّلك بضغطة واحدة."),
-      names.length?h("label",{},"إنت مين؟",pick):h("p",{class:"muted"},"اسمك لسه مش في قايمة الموظفين — كلّم محمود دعبس يضيفه."),
-      names.length?h("button",{class:"btn gold",style:"margin-top:10px",onclick:async ev=>{const n=pick.value;if(!n){toast("اختار اسمك الأول");return;}
-        ev.target.disabled=true;try{await S.db.doc("members/"+safeSeg(S.uid)).set({uid:S.uid,joinedAt:(S.memberDocs.get(S.uid)||{}).joinedAt||new Date().toISOString(),claimName:n,claimAt:new Date().toISOString()});S.myClaim=n;render();}catch(x){ev.target.disabled=false;toast("ما اتبعتش — جرّب تاني");}}},"ابعت طلب التفعيل"):null));
+    const g=S.names[S.uid]||"", nm0=/@/.test(g)?"":g; // the staff list is for the management only, so the name is typed here
+    const nmI=h("input",{id:"claim",value:nm0,"data-hold":nm0,autocomplete:"name",placeholder:"اسمك زي ما الشركة تعرفك"});
+    out.push(h("div",{class:"card"},h("h2",{},"أهلاً بيك"),h("p",{},"اكتب اسمك واضغط «ابعت»، والإدارة هتفعّلك."),
+      h("label",{},"اسمك",nmI),h("p",{class:"muted"},"الحساب اللي داخل بيه: ",h("span",{dir:"ltr"},S.uid)),
+      h("button",{class:"btn gold",style:"margin-top:10px",onclick:async ev=>{const n=nmI.value.trim();if(!n){toast("اكتب اسمك الأول");nmI.focus();return;}
+        if(!navigator.onLine){toast("مفيش نت — جرّب لما النت يرجع");return;}
+        ev.target.disabled=true;try{await S.db.doc("members/"+safeSeg(S.uid)).set({uid:S.uid,claimName:n,claimAt:new Date().toISOString()},{merge:true});S.myClaim=n;render();}catch(x){ev.target.disabled=false;toast("ما اتبعتش — جرّب تاني");}}},"ابعت طلب التفعيل")));
     return out;
   }
   if(can("admin")&&permsCan()) { const rq=activationRequests(); if(rq) out.push(rq); }
@@ -549,6 +584,7 @@ function opt(id,opts,val,ph){ return h("select",{id},h("option",{value:""},ph),o
 function sel(id,opts,val,ph){ return h("select",{id,required:true},h("option",{value:""},ph||"اختار…"),opts.map(o=>h("option",{value:o,selected:o===val},o))); }
 function viewAdd(){
   const types=entryTypes(); if(S.editing&&TYPES[S.editing.type]&&!types.includes(S.editing.type)&&canType(S.editing.type)) types.push(S.editing.type);
+  if(!types.length&&!S.loaded.roles&&!S.regFail) return [h("p",{class:"empty"},"جاري التحميل…")];
   if(!types.length) return [h("div",{class:"card"},h("p",{},"مفيش صلاحية تسجيل على حسابك."))];
   if(!types.includes(S.addType)) S.addType=types[0];
   const t=S.addType, e=S.editing||{}, L=lists();
@@ -618,16 +654,17 @@ function viewAdd(){
   const docs=[...(e.docs||[])]; const docList=h("div",{class:"docs"});
   const drawDocs=()=>docList.replaceChildren(...docs.map((d,i)=>h("span",{class:"doc"},docLink(d),h("button",{type:"button",class:"x","aria-label":"شيل المستند",onclick:()=>{docs.splice(i,1);drawDocs()}},"×"))));
   const fileI=h("input",{id:"f-file",type:"file",accept:"image/*,application/pdf",multiple:true,hidden:true});
-  const upBtn=h("button",{type:"button",class:"btn ghost sm",onclick:()=>fileI.click()},"📎 إرفاق فاتورة / إيصال (صورة أو PDF)"+((t==="expense"||t==="custody")?" — مطلوب":""));
+  const upLbl="📎 إرفاق فاتورة / إيصال (صورة أو PDF)"+((t==="expense"||t==="custody")?" — مطلوب":"");
+  const upBtn=h("button",{type:"button",class:"btn ghost sm",onclick:()=>fileI.click()},upLbl);
   fileI.addEventListener("change",async()=>{
     const assets=await window.claude?.use?.("assets"); if(!assets){toast("رفع الملفات مش متاح على حسابك — كلم المدير");return;}
     upBtn.disabled=true;
     for(const file of fileI.files){
       upBtn.textContent="جاري رفع "+file.name+"…";
       try{ const blob=await shrink(file); const r=await assets.upload(blob); docs.push({id:r.id,name:file.name,type:blob.type||file.type}); drawDocs(); }
-      catch(x){ toast(x&&x.code==="too_large"?"الملف كبير قوي (الحد 20 ميجا)":"الرفع ما نجحش: "+file.name); }
+      catch(x){ toast(x&&x.code==="too_large"?"«"+file.name+"» أكبر من 4 ميجا — صغّره أو ابعته صورة":"الرفع ما نجحش: "+file.name+" — جرّب تاني"); }
     }
-    fileI.value=""; upBtn.disabled=false; upBtn.textContent="📎 إرفاق فاتورة / إيصال (صورة أو PDF)";
+    fileI.value=""; upBtn.disabled=false; upBtn.textContent=upLbl;
   });
   drawDocs(); f.append(h("div",{class:"upl"},upBtn,fileI,docList));
   const saveB=h("button",{class:"btn",type:"submit"},S.editing?"حفظ التعديل":"حفظ وإرسال للمراجعة");
@@ -686,7 +723,7 @@ function itemView(e){
   const by=[]; if(ap&&ap.reviewedBy&&(st==="reviewed"||st==="approved")) by.push("راجعها: "+personName(ap.reviewedBy)); if(ap&&ap.approvedBy&&st==="approved") by.push("اعتمدها: "+personName(ap.approvedBy));
   return h("div",{class:"item",style:"--c:"+TYPES[e.type].color},
     h("div",{class:"ttl"},a),h("div",{class:"amt"},fmt(e.amount)),
-    h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),h("span",{},entryLabel(e)),h("span",{},e.date||""),
+    h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),e.unsent?h("span",{style:"color:var(--warn);font-weight:700"},"📴 على الجهاز — لسه ما اتبعتتش"):null,h("span",{},entryLabel(e)),h("span",{},e.date||""),
       b?h("span",{},b):null, e.uid!==S.uid?h("span",{},"العهدة: "+personName(e.uid)):null, e.createdBy&&e.createdBy!==e.uid?h("span",{},"سجّلها: "+personName(e.createdBy)):null,
       recvBadge(e), e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
       (e.docs||[]).map(d=>h("span",{class:"doc"},docLink(d))),
@@ -703,14 +740,15 @@ async function shrink(file){ // phone photos -> max 1800px JPEG to keep uploads 
 }
 function confirmBtn(label,confirmLabel,fn){
   const b=h("button",{class:"btn sm bad",type:"button"},label); let armed=false;
-  b.addEventListener("click",()=>{ if(!armed){armed=true;b.textContent=confirmLabel;setTimeout(()=>{armed=false;b.textContent=label},3500);} else fn(); });
+  b.addEventListener("click",()=>{ if(!armed){armed=true;b.setAttribute("data-armed","");b.textContent=confirmLabel;setTimeout(()=>{armed=false;b.removeAttribute("data-armed");b.textContent=label;if(late) flushLate();},3500);} else {b.removeAttribute("data-armed");fn();} });
   return b;
 }
 function rejectBtn(e){
   const wrap=h("span",{style:"display:contents"});
   const b=h("button",{class:"btn sm bad",type:"button",onclick:()=>{
-    const inp=h("input",{placeholder:"سبب الرفض",style:"flex:1;min-width:10rem;font-size:14px;padding:6px 10px"});
-    const ok=h("button",{class:"btn sm bad",type:"button",onclick:()=>{if(!inp.value.trim()){toast("اكتب سبب الرفض");inp.focus();return;}setApproval(e,"rejected",inp.value.trim())}},"تأكيد الرفض");
+    const inp=h("input",{placeholder:"سبب الرفض","data-hold":"",style:"flex:1;min-width:10rem;font-size:14px;padding:6px 10px"});
+    const ok=h("button",{class:"btn sm bad",type:"button",onclick:async()=>{if(!inp.value.trim()){toast("اكتب سبب الرفض");inp.focus();return;}
+      inp.removeAttribute("data-hold"); ok.focus(); if(await setApproval(e,"rejected",inp.value.trim())) render(); else inp.setAttribute("data-hold","");}},"تأكيد الرفض");
     wrap.replaceChildren(inp,ok); inp.focus();
   }},"رفض");
   wrap.append(b); return wrap;
@@ -734,10 +772,15 @@ function viewLog(){
     can("viewAll")?h("label",{},"المستخدم",h("select",{id:"lf-who",onchange:ch("who")},h("option",{value:"all"},"الكل"),[...new Set([...S.members,S.uid])].map(u=>h("option",{value:u,selected:F.who===u},personName(u))))):null);
   if(F.status!=="all"&&!(F.status in STATUS)) F.status="all";
   const arr=filteredEntries(); const sum=arr.reduce((s,e)=>s+(e.type==="advance"&&e.kind!=="سلفة"?0:+e.amount||0),0);
+  // one total per kind: money in, money out and custody never add up to one number, and rejected ones don't count
+  const kinds=new Map(); let rejN=0;
+  for(const e of arr){ if(F.status!=="rejected"&&statusOf(e)==="rejected"){rejN++;continue;}
+    const k=e.type==="custody"?(e.kind||"استلام عهدة"):e.type==="advance"?(e.kind||"سلفة"):TYPES[e.type].plural; kinds.set(k,(kinds.get(k)||0)+(+e.amount||0)); }
   let bulk=null; const bulkSt=can("review")&&F.status==="pending"?(can("approve")&&!can("admin")?["approved","راجع واعتمد الكل"]:["reviewed","راجع الكل"]):(can("approve")&&F.status==="reviewed"?["approved","اعتمد الكل"]:null);
   if(bulkSt&&arr.length){ bulk=confirmBtn(bulkSt[1]+" ("+arr.length+")","متأكد؟ "+arr.length+" حركة بـ "+fmt(sum)+" ج.م",async()=>{let n=0;for(const e of arr){if(await setApproval(e,bulkSt[0],"",true))n++;}toast("تم: "+n+" حركة");}); bulk.className="btn ok"; }
   return [h("h2",{},can("viewAll")?"كل الحركات":"حركاتي"),filters,
-    h("div",{class:"total"},h("span",{},arr.length+" حركة"),h("span",{},fmt(sum)+" ج.م")),bulk,
+    h("div",{class:"total",style:"flex-wrap:wrap;gap:4px 18px"},h("span",{},arr.length+" حركة"),[...kinds].map(([k,v])=>h("span",{},k+": "+fmt(v)+" ج.م"))),
+    rejN?h("p",{class:"muted",style:"margin:6px 0"},rejN+" مرفوضة ومش محسوبة في الأرقام."):null,bulk,
     arr.length?h("div",{class:"list"},arr.slice(0,300).map(itemView)):h("p",{class:"empty"},"مفيش حركات بالفلاتر دي."),
     arr.length>300?h("p",{class:"muted"},"ظاهر أول 300 حركة — ضيّق الفترة عشان تشوف الباقي."):null];
 }
@@ -762,7 +805,7 @@ function viewReports(){
   // advances per employee (balance to date)
   const adv=new Map(); for(const e of all.filter(x=>x.type==="advance"&&(x.date||"")<=R.to&&statusOf(x)!=="rejected"&&(!R.onlyApproved||statusOf(x)==="approved"))){const k=e.employee||"غير محدد";const o=adv.get(k)||{a:0,p:0,s:0};if(e.kind==="سلفة")o.a+=+e.amount||0;else if(e.kind==="سداد نقدي")o.s+=+e.amount||0;else o.p+=+e.amount||0;adv.set(k,o)}
   // monthly
-  const mon=new Map(); for(const e of arr.filter(x=>x.type!=="advance"&&x.type!=="custody")){const k=(e.date||"").slice(0,7);mon.set(k,(mon.get(k)||0)+(+e.amount||0))}
+  const mon=new Map(); for(const e of arr.filter(x=>isCost(x))){const k=(e.date||"").slice(0,7);mon.set(k,(mon.get(k)||0)+(+e.amount||0))}
   const monRows=[...mon.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
   const ch=k=>ev=>{R[k]=ev.target.type==="checkbox"?ev.target.checked:ev.target.value;render()};
   return [h("h2",{},"التقارير"),srcSw,
@@ -940,9 +983,10 @@ const carCan=()=>can("admin")||can("approve");
 const carTitle=c=>[c.make,c.year,c.color].filter(Boolean).join(" ");
 const carPriv=()=>carCan()&&S.canEdit; // purchase price, spend and profit: accounts manager + chairman only
 const carLabel=c=>[c.code,carTitle(c)].filter(Boolean).join(" – ");
-function carSpent(c){ // non-rejected entries booked on this car (by its code, or exact label)
+const isCost=e=>e.type==="expense"||e.type==="fuel"||e.type==="oil"; // money spent: not revenue, custody, advances or bank settlements
+function carSpent(c){ // non-rejected costs booked on this car (by its code, or exact label)
   const lab=carLabel(c); let t=0;
-  for(const e of S.entries.values()){ if(!e.equipment||e.type==="custody"||e.type==="advance"||statusOf(e)==="rejected") continue;
+  for(const e of S.entries.values()){ if(!e.equipment||!isCost(e)||statusOf(e)==="rejected") continue;
     if((c.code&&String(e.equipment).startsWith(c.code+" "))||e.equipment===lab) t+=+e.amount||0; }
   return t;
 }
@@ -1566,7 +1610,7 @@ const planItems=L=>((L.plan&&L.plan.items)||[]).map((x,i)=>({...x,i,L})).sort((a
 function planStat(L){ const it=planItems(L); const due=it.reduce((s,x)=>s+n0(x.a),0), paid=it.filter(x=>x.p).reduce((s,x)=>s+n0(x.a),0);
   const open=it.filter(x=>!x.p); return {it,due,paid,rem:due-paid,next:open[0]||null,last:it[it.length-1]||null,open}; }
 const plansOf=k=>ledgerList().filter(L=>L.plan&&L.plan.kind===k);
-const addDays=(d,n)=>{const x=new Date(d+"T00:00:00");x.setDate(x.getDate()+n);return x.toISOString().slice(0,10);};
+const addDays=finDay; // plain calendar days: local midnight in Cairo is still the day before in UTC
 function waLink(x){ const P=x.L.plan, ph=String(P.phone||"").replace(/\D/g,""); if(!ph) return null;
   const msg="رسالة تلقائية - "+(P.owner||"")+"، تحية طيبة. تذكير بموعد قسط مشروع "+(x.L.project||x.L.name)+" بتاريخ "+x.d+" بمبلغ "+nf(x.a)+" جنيه";
   return h("a",{class:"btn sm gold",href:"https://wa.me/"+ph+"?text="+encodeURIComponent(msg),target:"_blank",rel:"noopener"},"واتساب 📱"); }
@@ -1876,7 +1920,7 @@ const byCode=(a,b)=>String(a.code||"zz").localeCompare(String(b.code||"zz"));
 function carEntries(cars){ // expenses / fuel / oil booked on these cars (not rejected)
   const out=[];
   for(const c of cars){ const lab=carLabel(c);
-    for(const e of S.entries.values()){ if(!e.equipment||e.type==="custody"||e.type==="advance"||statusOf(e)==="rejected") continue;
+    for(const e of S.entries.values()){ if(!e.equipment||!isCost(e)||statusOf(e)==="rejected") continue;
       if((c.code&&String(e.equipment).startsWith(c.code+" "))||e.equipment===lab) out.push({c,e}); } }
   return out.sort((a,b)=>(a.e.date||"").localeCompare(b.e.date||""));
 }
@@ -2139,14 +2183,25 @@ function activateAs(u,name){
   const users={...S.roles}; users[u]={role,perms:[...PRESETS[role]],label:name};
   return S.db.doc("config/roles").set({users,updatedAt:new Date().toISOString()});
 }
+const mailOf=s=>String(s||"").trim().toLowerCase();
+const staffOf=m=>{ const L=S.staff||[]; return L.find(x=>x.email&&mailOf(x.email)===mailOf(m.uid))||(m.claimName&&L.find(x=>coaNorm(x.name)===coaNorm(m.claimName)))||null; };
+const mailDiff=(x,m)=>!!(x&&x.email&&mailOf(x.email)!==mailOf(m.uid)); // the account asking is not the one registered for this person
+const acctMail=u=>h("span",{dir:"ltr",style:"font-weight:700"},u);
+const diffNote=(x,m)=>mailDiff(x,m)?h("div",{class:"notice bad",style:"margin-top:6px;grid-column:1/-1"},"⚠️ الحساب ده غير المسجل لـ "+x.name+" (",h("span",{dir:"ltr"},x.email),"). ما تفعّلوش غير لما تتأكد منه بنفسك."):null;
 function activationRequests(){
   const rq=[...(S.memberDocs||new Map()).values()].filter(m=>m.claimName&&!(S.roles[m.uid]&&(S.roles[m.uid].role||S.roles[m.uid].perms)));
   if(!rq.length) return null;
   return h("div",{class:"card",style:"border-color:var(--gold)"},h("h3",{},"طلبات تفعيل ("+rq.length+")"),
-    h("div",{class:"list"},rq.map(m=>{const x=(S.staff||[]).find(y=>y.name===m.claimName);
+    h("div",{class:"list"},rq.map(m=>{const x=staffOf(m), L=S.staff||[];
+      const sel=h("select",{"aria-label":"الموظف","data-hold":x?x.id:"",style:"width:auto;max-width:100%"},h("option",{value:""},"اختار الموظف…"),L.map(y=>h("option",{value:y.id,selected:!!x&&y.id===x.id},y.name+" — "+(y.role||"مسئول عهدة"))));
+      const warn=h("div",{style:"grid-column:1/-1"}), cur=()=>L.find(y=>y.id===sel.value)||null; let sure=false;
+      const go1=h("button",{class:"btn sm ok",onclick:async()=>{const y=cur(); if(!y){toast(L.length?"اختار الموظف من القايمة الأول":"ضيف الموظف من «الإدارة» الأول");sel.focus();return;}
+        if(mailDiff(y,m)&&!sure){sure=true;go1.textContent="الحساب مختلف — متأكد؟";return;}
+        go1.disabled=true;try{await activateAs(m.uid,y.name);toast("اتفعّل "+y.name);render()}catch(e){go1.disabled=false;toast("الحفظ ما نجحش")}}},"✓ فعّل");
+      const draw=()=>{sure=false;go1.textContent="✓ فعّل";warn.replaceChildren(...[diffNote(cur(),m)].filter(Boolean));}; sel.addEventListener("change",draw); draw();
       return h("div",{class:"item",style:"--c:var(--gold)"},h("div",{class:"ttl"},m.claimName),h("div",{},""),
-        h("div",{class:"meta"},h("span",{},(x&&x.role)||"مسئول عهدة"),x&&x.email?h("span",{dir:"ltr"},x.email):null),
-        h("div",{class:"acts"},h("button",{class:"btn sm ok",onclick:async()=>{try{await activateAs(m.uid,m.claimName);toast("اتفعّل "+m.claimName);render()}catch(e){toast("الحفظ ما نجحش")}}},"✓ فعّل"),
+        h("div",{class:"meta"},h("span",{},"الحساب اللي طلب:"),acctMail(m.uid)),warn,
+        h("div",{class:"acts"},sel,go1,
           confirmBtn("مش هو","امسح الطلب",async()=>{try{await S.db.doc("members/"+safeSeg(m.uid)).set({uid:m.uid,joinedAt:m.joinedAt||new Date().toISOString()});toast("اتمسح الطلب")}catch(e){toast("ما نجحش")}})));})));
 }
 /* staff directory + activation in one list — accounts manager only */
@@ -2179,26 +2234,26 @@ function staffCard(){
     try{await S.db.collection("staff").add({name,email,role:rl.value,order:Date.now()});S.adminDirty=false;toast("اتضاف "+name);render()}catch(e){toast("الحفظ ما نجحش")}}},"+ إضافة");
   [nm,em].forEach(i=>i.addEventListener("input",()=>{S.adminDirty=true}));
   const act=async(u,name)=>{try{await activateAs(u,name);toast("✓ تم تفعيل "+name);S.adminDirty=false;render()}catch(e){toast("الحفظ ما نجحش")}};
-  const pending=rows.map(x=>({x,m:free.find(m=>m.claimName===x.name)})).filter(p=>p.m&&!Object.entries(S.roles).some(([k,r])=>isActive(k)&&r.label===p.x.name));
+  const pending=rows.map(x=>({x,m:free.find(m=>m.claimName&&staffOf(m)===x)})).filter(p=>p.m&&!mailDiff(p.x,p.m)&&!Object.entries(S.roles).some(([k,r])=>isActive(k)&&r.label===p.x.name));
   const cards=rows.map(x=>{
     const accs=Object.keys(S.roles).filter(k=>S.roles[k]&&S.roles[k].label===x.name&&(isActive(k)||(k===S.uid&&S.isOwner)));
-    const claim=free.find(m=>m.claimName===x.name);
+    const claim=free.find(m=>m.claimName&&staffOf(m)===x);
     let status;
     if(accs.length) status=h("div",{},h("span",{class:"pill p-approved",style:"font-size:14px"},"✓ Done — متفعّل"),
       ...accs.map(k=>h("div",{style:"border-top:1px dashed var(--line);margin-top:6px;padding-top:4px"},h("div",{class:"muted",style:"font-size:12px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"},
-        (k===S.uid?"(ده إنت) ":"")+(openedAt(k)?"الحساب اللي فتح "+openedAt(k):""),
+        (k===S.uid?"(ده إنت) ":""),acctMail(k),openedAt(k)?"فتح "+openedAt(k):"",
         k===S.uid&&S.isOwner?null:(()=>{const mv=h("select",{style:"width:auto;padding:4px 6px;font-size:12px"},h("option",{value:""},"مش هو؟ انقله لـ…"),rows.filter(y=>y.name!==x.name).map(y=>h("option",{value:y.name},y.name)));
           mv.addEventListener("change",()=>{if(mv.value) act(k,mv.value)});return mv;})(),
         k===S.uid&&S.isOwner?null:confirmBtn("إلغاء التفعيل","متأكد؟",async()=>{const users={...S.roles};delete users[k];try{await S.db.doc("config/roles").set({users,updatedAt:new Date().toISOString()});toast("اتلغى");render()}catch(e){toast("ما نجحش")}})),permsBox(k))),
-      free.length?h("details",{style:"margin-top:6px"},h("summary",{class:"muted",style:"cursor:pointer;font-size:12px"},"+ ربط حساب تاني بنفس الاسم"),(()=>{const sel=h("select",{},h("option",{value:""},"اختار الحساب…"),free.map(m=>h("option",{value:m.uid},"حساب فتح "+openedAt(m.uid))));
+      free.length?h("details",{style:"margin-top:6px"},h("summary",{class:"muted",style:"cursor:pointer;font-size:12px"},"+ ربط حساب تاني بنفس الاسم"),(()=>{const sel=h("select",{},h("option",{value:""},"اختار الحساب…"),free.map(m=>h("option",{value:m.uid},m.uid+" — فتح "+openedAt(m.uid))));
         return h("div",{class:"row",style:"align-items:end"},sel,h("button",{class:"btn sm ok",type:"button",onclick:()=>{if(sel.value) act(sel.value,x.name)}},"فعّل"));})()):null);
-    else if(claim) status=h("div",{},h("div",{style:"font-weight:700;color:var(--gold)"},"طلب تفعيل من الحساب اللي فتح "+openedAt(claim.uid)),
-      h("button",{class:"btn ok",style:"margin-top:6px",onclick:()=>act(claim.uid,x.name)},"✓ فعّل"));
-    else if(free.length){ const sel=h("select",{},h("option",{value:""},"اختار الحساب اللي فتح…"),free.map(m=>h("option",{value:m.uid},"حساب فتح "+openedAt(m.uid)+(m.claimName?" (اختار: "+m.claimName+")":""))));
+    else if(claim) status=h("div",{},h("div",{style:"font-weight:700;color:var(--gold)"},"طلب تفعيل من: ",acctMail(claim.uid)),diffNote(x,claim),
+      mailDiff(x,claim)?confirmBtn("فعّل رغم إن الحساب مختلف","متأكد؟ فعّل",()=>act(claim.uid,x.name)):h("button",{class:"btn ok",style:"margin-top:6px",onclick:()=>act(claim.uid,x.name)},"✓ فعّل"));
+    else if(free.length){ const sel=h("select",{},h("option",{value:""},"اختار الحساب اللي فتح…"),free.map(m=>h("option",{value:m.uid},m.uid+" — فتح "+openedAt(m.uid)+(m.claimName?" (كتب: "+m.claimName+")":""))));
       sel.addEventListener("change",()=>{S.adminDirty=true});
       status=h("div",{},h("span",{class:"pill p-pending"},"لسه مش متفعّل"),h("div",{class:"row",style:"margin-top:6px;align-items:end"},h("label",{},"الحساب",sel),
         h("button",{class:"btn sm ok",type:"button",onclick:()=>{if(!sel.value){toast("اختار الحساب");return;}act(sel.value,x.name)}},"فعّل")));}
-    else status=h("div",{},h("span",{class:"pill p-pending"},"لسه ما فتحش التطبيق"),h("div",{class:"muted",style:"font-size:12px;margin-top:4px"},"ابعتله رابط البرنامج يدخل بالإيميل ده ويختار اسمه."));
+    else status=h("div",{},h("span",{class:"pill p-pending"},"لسه ما فتحش التطبيق"),h("div",{class:"muted",style:"font-size:12px;margin-top:4px"},"ابعتله رابط البرنامج يدخل بالإيميل ده ويكتب اسمه."));
     return h("div",{class:"item",style:"--c:"+(accs.length?"var(--green-2)":claim?"var(--gold)":"var(--line)")},
       h("div",{class:"ttl"},x.name),h("div",{},confirmBtn("مسح","متأكد؟",async()=>{try{await S.db.doc("staff/"+x.id).delete();toast("اتمسح")}catch(e){toast("المسح ما نجحش")}})),
       h("div",{class:"meta"},h("span",{},x.role||""),x.email?h("span",{dir:"ltr"},x.email):h("span",{},"من غير إيميل")),status);
