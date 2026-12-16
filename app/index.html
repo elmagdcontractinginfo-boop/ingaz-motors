@@ -305,6 +305,7 @@ function recvAdminCard(){
     ...sec("صاحب العهدة بيقول ما استلمش",A.dispute,e=>admin?[h("button",{class:"btn sm ghost",onclick:()=>recvMark(e,{disputeAt:null,disputeNote:null},"اتشال الاعتراض")},"اتحلّت")]:[],"var(--bad)"));
 }
 function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
+const ownRec=e=>(e.createdBy||e.uid)===S.uid; // whoever recorded it can't review or approve it
 
 /* ---------- boot ---------- */
 (async function boot(){
@@ -327,7 +328,11 @@ function approvalOf(e){ return S.approvals.get(safeSeg(e.uid+"_"+e.id)); }
   db.doc("config/settings").onSnapshot(s=>{S.settings=s.exists?s.data():{};S.loaded.settings=true;if(!s.metadata.fromCache)done();refresh()},err);
   db.doc("config/coapick").onSnapshot(s=>{S.coapick=s.exists?s.data():null;
     const sel=document.getElementById("f-acct"); if(S.view==="add"&&sel&&sel.options.length<2&&!touched) render(); else refresh();},err);
-  db.doc("config/roles").onSnapshot(s=>{S.roles=(s.exists&&s.data().users)||{};S.loaded.roles=true;if(!s.metadata.fromCache)done();onRoles();refresh()},err);
+  db.doc("config/roles").onSnapshot(s=>{S.roles=(s.exists&&s.data().users)||{};S.loaded.roles=true;if(!s.metadata.fromCache)done();onRoles();refresh()},e=>{
+    if(!e||e.code!=="permission-denied") return err(e);
+    S.roles={};S.loaded.roles=true;done();refresh(); // not activated yet: keep asking, and open the app as soon as management activates the account
+    const t=setInterval(()=>{ if(navigator.onLine) db.doc("config/roles").get({source:"server"}).then(()=>{clearInterval(t);location.reload();},()=>{}); },20000);
+  });
   if(S.canEdit){
     db.collection("members").onSnapshot(s=>{const ok=s.docs.filter(d=>d.data().uid&&safeSeg(d.data().uid)===d.id); // the doc id is the real account
       S.members=ok.map(d=>d.data().uid);S.memberDocs=new Map(ok.map(d=>[d.data().uid,d.data()]));syncEntrySubs();loadNames();refresh()},err);
@@ -386,8 +391,12 @@ async function saveEntry(data,editId,owner){
       if(o.amount!==data.amount||o.date!==data.date||o.kind!==data.kind) for(const k of ["ackAt","ackBy","okAt","okBy","disputeAt","disputeNote"]) if(o[k]!=null) d[k]=null;
       r=await sent(col.doc(editId).update(d)); toast(r==="ok"?"تم تعديل الحركة":queuedMsg()); }
     else{ r=await sent(col.add({...data,createdAt:new Date().toISOString()})); toast(r==="ok"?"تم الحفظ وإرسالها للمراجعة":queuedMsg()); }
+    if(owner&&owner!==S.uid) shareDocs(data.docs,owner);
     return true;
   }catch(e){ toast(e.code==="quota_exceeded"?"المساحة امتلت — كلم المدير":"الحفظ ما نجحش — اتأكد إن عندك صلاحية تسجيل"); return false; }
+}
+function shareDocs(docs,uid){ // a document opens for whoever uploaded it; let the custody holder open the one management attached for him
+  for(const d of docs||[]){ const id=String(d.id||"").replace(/[^A-Za-z0-9]/g,""); if(id) S.db.doc("blobs/"+id).update({for:uid}).catch(()=>{}); }
 }
 async function deleteEntry(e){
   if(!navigator.onLine){ toast("المسح محتاج نت — جرّب لما النت يرجع"); return; }
@@ -395,6 +404,7 @@ async function deleteEntry(e){
 }
 async function setApproval(e,status,note,quiet){
   if(!navigator.onLine){ if(!quiet) toast("المراجعة والاعتماد محتاجين نت — جرّب لما النت يرجع"); return false; }
+  if(ownRec(e)&&(status==="reviewed"||status==="approved")){ if(!quiet) toast("إنت اللي سجّلت الحركة دي — لازم حد تاني يراجعها ويعتمدها"); return false; }
   const prev=approvalOf(e)||{}; const now=new Date().toISOString();
   const d={uid:e.uid,entryId:e.id,status,note:note||"",by:S.uid,at:now};
   if(status==="reviewed"){d.reviewedBy=S.uid;d.reviewedAt=now;}
@@ -662,7 +672,7 @@ function viewAdd(){
     for(const file of fileI.files){
       upBtn.textContent="جاري رفع "+file.name+"…";
       try{ const blob=await shrink(file); const r=await assets.upload(blob); docs.push({id:r.id,name:file.name,type:blob.type||file.type}); drawDocs(); }
-      catch(x){ toast(x&&x.code==="too_large"?"«"+file.name+"» أكبر من 4 ميجا — صغّره أو ابعته صورة":"الرفع ما نجحش: "+file.name+" — جرّب تاني"); }
+      catch(x){ toast(x&&x.code==="bad_type"?"«"+file.name+"» نوعه مش مسموح — ارفع صورة أو PDF":x&&x.code==="too_large"?"«"+file.name+"» أكبر من 4 ميجا — صغّره أو ابعته صورة":"الرفع ما نجحش: "+file.name+" — جرّب تاني"); }
     }
     fileI.value=""; upBtn.disabled=false; upBtn.textContent=upLbl;
   });
@@ -709,13 +719,13 @@ function describe(e){
   return [(e.equipment||"")+" — "+(e.subtype||""),fmt(e.qty)+" × "+fmt(e.price)];
 }
 function itemView(e){
-  const st=statusOf(e), ap=approvalOf(e), [a,b]=describe(e), mine=e.uid===S.uid||e.createdBy===S.uid;
+  const st=statusOf(e), ap=approvalOf(e), [a,b]=describe(e), mine=ownRec(e), wait=(can("review")&&st==="pending")||(can("approve")&&st==="reviewed");
   const open=st==="pending"||st==="rejected";
   const acts=[];
   if(mine&&open) acts.push(h("button",{class:"btn sm ghost",onclick:()=>{S.addType=e.type;S.editing=e;go("add")}},st==="rejected"?"تعديل وإعادة إرسال":"تعديل"));
   if((mine&&open)||can("admin")) acts.push(confirmBtn("مسح","متأكد؟ امسح",()=>deleteEntry(e)));
-  if(can("review")&&st==="pending") acts.push(h("button",{class:"btn sm ok",onclick:()=>setApproval(e,"reviewed")},"مراجعة ✓"));
-  if(can("approve")&&(st==="reviewed"||(st==="pending"&&can("review")))) acts.push(h("button",{class:"btn sm ok",onclick:()=>setApproval(e,"approved")},st==="pending"?"مراجعة واعتماد":"اعتماد"));
+  if(!mine&&can("review")&&st==="pending") acts.push(h("button",{class:"btn sm ok",onclick:()=>setApproval(e,"reviewed")},"مراجعة ✓"));
+  if(!mine&&can("approve")&&(st==="reviewed"||(st==="pending"&&can("review")))) acts.push(h("button",{class:"btn sm ok",onclick:()=>setApproval(e,"approved")},st==="pending"?"مراجعة واعتماد":"اعتماد"));
   if((can("review")&&st==="pending")||(can("approve")&&st==="reviewed")) acts.push(rejectBtn(e));
   if(can("admin")&&st==="approved") acts.push(confirmBtn("فك الاعتماد","متأكد؟ رجّعها للمراجعة",()=>setApproval(e,"pending")));
   const pr=S.canEdit?postedRows(e):[], stale=pr.length&&(n0(pr[0].debit||pr[0].credit)!==Math.round((+e.amount||0)*100)/100||pr[0].date!==e.date);
@@ -725,7 +735,7 @@ function itemView(e){
     h("div",{class:"ttl"},a),h("div",{class:"amt"},fmt(e.amount)),
     h("div",{class:"meta"},h("span",{class:"pill p-"+st},STATUS[st]),e.unsent?h("span",{style:"color:var(--warn);font-weight:700"},"📴 على الجهاز — لسه ما اتبعتتش"):null,h("span",{},entryLabel(e)),h("span",{},e.date||""),
       b?h("span",{},b):null, e.uid!==S.uid?h("span",{},"العهدة: "+personName(e.uid)):null, e.createdBy&&e.createdBy!==e.uid?h("span",{},"سجّلها: "+personName(e.createdBy)):null,
-      recvBadge(e), e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
+      recvBadge(e), mine&&wait?h("span",{style:"color:var(--gold);font-weight:700"},"إنت اللي سجّلتها — مستنية حد تاني"):null, e.note?h("span",{},"ملاحظة: "+e.note):null, by.map(x=>h("span",{},x)),
       (e.docs||[]).map(d=>h("span",{class:"doc"},docLink(d))),
       ap&&ap.note&&st==="rejected"?h("span",{style:"color:var(--bad);font-weight:700"},"سبب الرفض: "+ap.note):null,
       pr.length?h("span",{style:"font-weight:700;color:var(--green-2)"},"📒 قيد "+pr[0].jeNo+(stale?" (محتاج تحديث)":"")):(S.canEdit&&st==="approved"&&!postPlan(e).skip?h("span",{style:"color:var(--bad)"},"⚠️ مش مترحّل"):null)),
@@ -777,7 +787,8 @@ function viewLog(){
   for(const e of arr){ if(F.status!=="rejected"&&statusOf(e)==="rejected"){rejN++;continue;}
     const k=e.type==="custody"?(e.kind||"استلام عهدة"):e.type==="advance"?(e.kind||"سلفة"):TYPES[e.type].plural; kinds.set(k,(kinds.get(k)||0)+(+e.amount||0)); }
   let bulk=null; const bulkSt=can("review")&&F.status==="pending"?(can("approve")&&!can("admin")?["approved","راجع واعتمد الكل"]:["reviewed","راجع الكل"]):(can("approve")&&F.status==="reviewed"?["approved","اعتمد الكل"]:null);
-  if(bulkSt&&arr.length){ bulk=confirmBtn(bulkSt[1]+" ("+arr.length+")","متأكد؟ "+arr.length+" حركة بـ "+fmt(sum)+" ج.م",async()=>{let n=0;for(const e of arr){if(await setApproval(e,bulkSt[0],"",true))n++;}toast("تم: "+n+" حركة");}); bulk.className="btn ok"; }
+  const todo=arr.filter(e=>!ownRec(e)), todoSum=todo.reduce((s,e)=>s+(+e.amount||0),0);
+  if(bulkSt&&todo.length){ bulk=confirmBtn(bulkSt[1]+" ("+todo.length+")","متأكد؟ "+todo.length+" حركة بـ "+fmt(todoSum)+" ج.م",async()=>{let n=0;for(const e of todo){if(await setApproval(e,bulkSt[0],"",true))n++;}toast("تم: "+n+" حركة");}); bulk.className="btn ok"; }
   return [h("h2",{},can("viewAll")?"كل الحركات":"حركاتي"),filters,
     h("div",{class:"total",style:"flex-wrap:wrap;gap:4px 18px"},h("span",{},arr.length+" حركة"),[...kinds].map(([k,v])=>h("span",{},k+": "+fmt(v)+" ج.م"))),
     rejN?h("p",{class:"muted",style:"margin:6px 0"},rejN+" مرفوضة ومش محسوبة في الأرقام."):null,bulk,

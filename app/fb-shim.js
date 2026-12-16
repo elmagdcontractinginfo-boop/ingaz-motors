@@ -168,15 +168,25 @@
     }
   };
 
+  // only pictures and PDF (plus Word for management); anything else could run as a page inside the app
+  var VIEW_TYPES = /^(image\/(jpeg|png|webp|gif|heic|heif|bmp)|application\/pdf)$/;
+  var WORD_TYPES = /^application\/(msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document)$/;
+  var EXT_TYPES = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", heic: "image/heic", heif: "image/heif", bmp: "image/bmp", pdf: "application/pdf", doc: "application/msword", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" };
+  function fileType(b) { // some phones and computers send no type for HEIC or Word: use the name then
+    var t = String(b.type || "").toLowerCase().split(";")[0];
+    if (!t || t === "application/octet-stream") t = EXT_TYPES[(String(b.name || "").match(/\.([a-z0-9]+)$/i) || ["", ""])[1].toLowerCase()] || "";
+    return VIEW_TYPES.test(t) || (WORD_TYPES.test(t) && isAdmin()) ? t : "";
+  }
   function rid() { var a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, function (x) { return x.toString(16).padStart(2, "0"); }).join(""); }
   var assetsApi = {
     upload: async function (blob) {
-      var id = rid();
+      var id = rid(), type = fileType(blob);
+      if (!type) { var bt = new Error("النوع ده مش مسموح — ارفع صورة أو PDF"); bt.code = "bad_type"; throw bt; }
       if (blob.size > 4 * 1024 * 1024) { var big = new Error("الملف أكبر من 4 ميجا"); big.code = "too_large"; throw big; }
       var b64 = await new Promise(function (r, j) { var f = new FileReader(); f.onload = function () { r(String(f.result).split(",")[1]); }; f.onerror = j; f.readAsDataURL(blob); });
       var CH = 900000, n = Math.ceil(b64.length / CH), ws = [];
       for (var i = 0; i < n; i++) ws.push(fs.doc("blobs/" + id + "_" + i).set({ d: b64.slice(i * CH, (i + 1) * CH) }));
-      ws.push(fs.doc("blobs/" + id).set({ type: blob.type || "application/octet-stream", parts: n, size: blob.size, by: emailId(ME), at: new Date().toISOString() }));
+      ws.push(fs.doc("blobs/" + id).set({ type: type, parts: n, size: blob.size, by: emailId(ME), at: new Date().toISOString() }));
       // offline, these writes wait on the device and go out when the connection is back, so don't block the form on them
       var all = Promise.all(ws), queued = await Promise.race([all.then(function () { return false; }), new Promise(function (r) { setTimeout(function () { r(true); }, navigator.onLine ? 45000 : 300); })]);
       if (queued) all.catch(function () { if (typeof window.toast === "function") window.toast("المستند ما اتبعتش — ارفعه تاني على الحركة"); });
@@ -195,9 +205,10 @@
       var parts = await Promise.all(Array.from({ length: m.data().parts }, function (_, i) { return fs.doc("blobs/" + id + "_" + i).get(); }));
       var bin = atob(parts.map(function (p) { return p.data().d; }).join("")), arr = new Uint8Array(bin.length);
       for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      var u = URL.createObjectURL(new Blob([arr], { type: m.data().type }));
+      var mt = String(m.data().type || ""), safe = VIEW_TYPES.test(mt) || WORD_TYPES.test(mt);
+      var u = URL.createObjectURL(new Blob([arr], { type: safe ? mt : "application/octet-stream" })); // an unknown type is downloaded, never opened
       if (w) w.location = u; else location.href = u;
-    })().catch(function () { if (w) w.close(); alert("المستند ده مش موجود (ممكن يكون لسه ما اتنقلش)."); });
+    })().catch(function (e) { if (w) w.close(); alert(e && e.code === "permission-denied" ? "المستند ده مش متاح لحسابك." : "المستند ده مش موجود (ممكن يكون لسه ما اتنقلش)."); });
   }, true);
 
   // فولدر التنزيل (زي BOSTA): على كروم/إيدج في الكمبيوتر، الملفات بتتحفظ في الفولدر اللي اتختار مرة واحدة

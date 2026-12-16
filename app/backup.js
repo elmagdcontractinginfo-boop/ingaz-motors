@@ -2,7 +2,7 @@
    one full JSON file (can be re-imported) + one Excel workbook for reading. */
 window.IngazBackup = (function () {
   var FOLDER = "إنجاز موتورز - نسخ احتياطية";
-  var COLLS = ["config", "members", "profiles", "approvals", "cars", "carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa"];
+  var COLLS = ["config", "members", "profiles", "approvals", "cars", "carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa", "blobs", "gl", "fin"];
   var TOKEN_KEY = "ingaz-drive-token";
 
   async function driveToken() {
