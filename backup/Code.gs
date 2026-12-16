@@ -18,7 +18,7 @@ var HOUR = 5;          // الساعة اللي النسخة بتتعمل فيه
 var KEEP_DAYS = 30;    // النسخ الأقدم من كده بتتمسح
 var SUMMARY_HOUR = 8;  // ميعاد الملخص اليومي على الإيميل (بتوقيت القاهرة)
 var APP_URL = "https://injaz-motors.web.app/";
-var COLLS = ["config", "members", "profiles", "approvals", "cars", "carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa", "blobs"];
+var COLLS = ["config", "members", "profiles", "approvals", "cars", "carcosts", "pconf", "pexc", "plines", "staff", "ledgers", "lrows", "lchunks", "coa", "blobs", "gl", "fin"];
 var BASE = "https://firestore.googleapis.com/v1/projects/" + PROJECT + "/databases/(default)/documents";
 
 /** شغّلها مرة واحدة: بتعمل الجدول اليومي وبتاخد أول نسخة */
@@ -126,7 +126,7 @@ function excel_(docs, name) {
 }
 
 /* ---------- إشعارات المراجعة والملخص اليومي ---------- */
-var TYPE_NAMES = { expense: "مصروف", revenue: "إيراد", custody: "عهدة", advance: "سلفة", fuel: "وقود", oil: "زيوت" };
+var TYPE_NAMES = { expense: "مصروف", revenue: "إيراد", custody: "عهدة", advance: "سلفة", fuel: "وقود", oil: "زيوت", bank: "تسوية البنك" };
 var STATUS_NAMES = { pending: "تحت المراجعة", reviewed: "اتراجعت — مستنية الاعتماد", approved: "معتمد", rejected: "مرفوض" };
 function safeSeg_(s) { return String(s).replace(/[^A-Za-z0-9_\-.~:@+]/g, "-"); }
 function doc_(path) { try { return fields_(fetch_("GET", BASE + "/" + path).fields || {}); } catch (e) { return null; } }
@@ -186,6 +186,7 @@ function dailySummary() {
     if (e.status === "rejected") return;
     var a = +e.amount || 0, v;
     if (e.type === "custody") v = e.kind === "رد عهدة" ? -a : a;
+    else if (e.type === "bank") v = 0;   // bank reconciliation never touches anyone's custody
     else if (e.type === "revenue") v = a;
     else if (e.type === "advance") v = e.kind === "سلفة" ? -a : (e.kind === "سداد نقدي" ? a : 0);
     else v = -a;
